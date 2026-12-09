@@ -2046,3 +2046,63 @@ figures already worked out, with nothing that adds up when a row is deleted.
 
 **Not this:** the two record workbooks do not get the rupee format. They are
 for PivotTables and were not part of the Sales report's formatting pass.
+
+---
+
+## ADR-043 — The darker look is opt-in until the owner commits
+
+**Status:** accepted · 2026-12 · Phase 7 · `V1-PERSONAL.md` Phase 7
+
+**Context:** `V1-PERSONAL.md` §7 proposes blacker blacks, a glow under touched
+controls and a lift on hover. The owner wanted time before committing to a new
+palette, so it has to be something they can try at the stall and switch back,
+without a build. Separately, the input well (`--app-bg-darker`, #18181b) was
+lighter than the page it sat in (#09090b), so a field read as raised.
+
+**Decision:**
+
+- **Settings · Program · Look: Current / Darker, Current by default.** Stored
+  as the `look` row in `app_state` (no schema change), read through
+  `parseLook` so an unknown row leaves the default alone, undoable like every
+  other setting.
+- **Darker is surfaces, in one place, applied by a root class.** The values sit
+  in `styles/index.css` beside every other `--app-*` variable, under
+  `html.look-darker:not(.light)`: page #08080a, panel #131316, input well
+  #050506 (below the page now), and the parked sidebar at the panel's value.
+  `useSettings` toggles `LOOK_CLASS` beside `light`, so every panel reading a
+  variable changes in the same frame, without a reload. The page background
+  is read back from `--app-bg` rather than written out a second time. Dark
+  theme only: Light mode wins.
+- **Body text is held to 7:1** against page and panel in both looks, by
+  `contrastRatio` against the values read from the stylesheet itself (Current
+  19.06 and 14.27; Darker 19.17 and 17.77). A palette edit that drops below
+  fails the checks.
+- **Lift** (`LIFT`, `motion.ts`) on every `Button` and `LiftCard`, the menu
+  tiles and the pay buttons: hover −2 px on a spring, press +1 px below rest,
+  back in 0.09 s.
+- **Bloom** (`.bloom`, `index.css`) only on controls that commit: primary and
+  section buttons, nav tabs, menu tiles, pay buttons, ticket action targets.
+  Its colour is the control's `--bloom`, else the section's `--sec`, mixed in
+  oklch.
+- **Bloom and lift are behaviour, not palette:** they apply in both looks.
+  Reduced motion drops every transform and keeps the glow.
+
+**Rejected:**
+
+- *Boosting the section accents (+15% saturation) under Darker.* The plan
+  assumed `tokens.ts` derives every section colour from one hex, "six values".
+  Everything that reads the section theme does, but over a hundred places
+  read `SECTION_COLOR` or a module-level `ACCENT` built from it directly (Analytics'
+  and Inventory's UI kits, the session bar, the home tiles, the login page).
+  Boosting at the one place would show two shades of each section colour on
+  one screen. Boosting everywhere is the component sweep the plan meant to
+  avoid. Filed in `OPEN.md`, not worked around.
+- *Lift on nav tabs.* The lit pill slides between tabs by `layoutId`, and a
+  tab moving under the pointer would move the pill's measurement. Tabs bloom
+  only.
+- *A CSS `filter: saturate()` on the app root* to boost every accent at once.
+  It is one line, but it composites the whole app on every paint, on the
+  low-powered machines this runs on.
+
+**Not this:** committing to Darker is a one-line change of `DEFAULT_LOOK`,
+the owner's to make after trying it. Until then nothing else may assume it.

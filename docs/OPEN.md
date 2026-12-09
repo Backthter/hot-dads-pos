@@ -578,6 +578,53 @@ the two screens' different bars do not jump, which is why it was not done here.
 
 ---
 
+## Muted text is 4.1:1 against the page
+
+**Found:** Phase 7 · **Take it:** if the owner commits to Darker, with it
+**Where:** `--app-text-muted` (#71717b) in `src/styles/index.css`, used for
+captions, hints and secondary labels across the app.
+
+**What happens if it is not fixed:** on the page it is 4.12:1 (4.15:1 under
+Darker). Body text clears 7:1 (Phase 7, D2), but muted text is below even
+WCAG's 4.5:1 for small text, and it carries real information: the hint under
+a setting, a ticket's tally, the empty-state copy. In daylight with grease on
+the screen it is the first thing to disappear. `metrics.check.ts` pins the
+4.12 as the pair that *would* fail, to show the 7:1 rule bites.
+
+**Why it was not fixed:** D2 is about body text, and moving the muted grey
+changes every caption in both looks, which is a palette decision for the
+owner, not a side effect of a switch they have not committed to.
+
+**Urgent when:** someone reads a hint at the stall and cannot.
+
+---
+
+## Darker does not boost the section accents
+
+**Found:** Phase 7 · **Take it:** only if the owner commits to Darker and
+still wants the accents brighter
+**Where:** `SECTION_COLOR` in `src/app/ui/tokens.ts`; read directly at 15
+sites, and through module-level `ACCENT` constants (`analytics/AnalyticsUI.tsx`,
+`inventory/InventoryUI.tsx`, `RevenueLock.tsx`, `SessionBar.tsx`,
+`OrderModeScreen.tsx`) at about a hundred more.
+
+**What happens if it is not fixed:** Darker darkens the surfaces but keeps the
+accents as they are. `V1-PERSONAL.md` 7.1 expected teal and purple to go
+muddy against near-black and asked for +15% saturation.
+
+**Why it was not done:** the plan's premise was that the section palette is
+"six values" in one place. It is for anything reading the section theme
+(`useSection`, `var(--sec)`), but not for the references above. A boost at the
+one place would show two shades of each section colour on one screen
+(ADR-043, *Rejected*).
+
+**The fix if wanted:** move the module-level `ACCENT` constants onto
+`useSection().color` (each is its section's own colour, and every component
+using one renders inside that section's `SectionTheme`), then make
+`SectionTheme` look-aware.
+
+---
+
 ## The exported workbooks have no frozen header
 
 **Found:** Phase 6 · **Take it:** only with a different spreadsheet library

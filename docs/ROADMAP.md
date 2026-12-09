@@ -1,10 +1,10 @@
 # Where this is
 
-**Now:** Phase 7 — Visual direction, in `plan/V1-REMAINING-PROMPT.md`. Phase 6 is complete (`phases/PHASE-6-EXCEL-EXPORT.md`)
+**Now:** V1 complete — see `plan/V2-COMMERCIAL.md`. Phase 7, the last, is in `phases/PHASE-7-VISUAL-DIRECTION.md`
 **Default branch:** `master`
-**Checks:** 798 in `metrics.check.ts`, all passing — Phase 6 added 40. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
+**Checks:** 824 in `metrics.check.ts`, all passing — Phase 7 added 26. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
 writes a `package-lock.json` and flattens the layout.
-**Next ADR:** 043 — `02-DECISIONS.md` ends at ADR-042 (The export is behind the lock, Phase 6)
+**Next ADR:** 044 — `02-DECISIONS.md` ends at ADR-043 (The darker look is opt-in until the owner commits, Phase 7)
 
 This page is an index of plans, not a plan. One line per phase. If it takes ten
 minutes to read, it has stopped doing its job.
@@ -36,16 +36,17 @@ Updated by every phase, as part of that phase's work.
 | **4** | Deals show their contents inline and *Sold separately* as text, never written into the price; a category's `+` opens an add row there; Enter closes a form, Shift+Enter keeps it; the category drag is a draft with a lifted copy, committed on Done as one undo | 040 |
 | **5** | Order Mode and All Orders are one Orders section with *Take order* and *All orders* tabs, each in its own colour; Home has four tiles; the bar is back · Home · tabs │ undo · redo · title, flat, with no quick-swap button | 041 |
 | **6** | Export asks for the revenue PIN; a third workbook, the Sales report — a sheet per month (per day for a session), totals as formulas, blanks not zeros, rupee format and filters; the summary's break-even takes the sales mix | 042 |
+| **7** | Settings · Look: *Current* or *Darker* (near-black page, panels a step above, fields sunk below), Current until the owner commits; body text held to 7:1 in both; lift on every button and card, a bloom under the controls that commit | 043 |
 
 ## Next
 
-**Every phase below is specified in one resumable prompt, `plan/V1-REMAINING-PROMPT.md`.** Hand it to an agent as is; it starts at the first phase not in *Done*.
+**V1's phases are all done.** `plan/V1-REMAINING-PROMPT.md` has nothing left to
+start; what V1 found and left alone is in `OPEN.md`. Next is V2 — see
+`plan/V2-COMMERCIAL.md`.
 
-| | | |
-|---|---|---|
-| **7** | Visual direction | blacker blacks; bloom under interactive controls; lift on hover |
-
-Then V2 — see `plan/V2-COMMERCIAL.md`.
+Before trading on this build: run `pnpm tauri:dev` once against a **copy** of the
+real database. 1C-ii-b's `cost_entries.applies_to`, and every column added since,
+has never run under the real Tauri migration.
 
 **There is no Phase 1D.** It was absorbed into 1C, because splitting the tables
 from the history meant restructuring the same tab set twice. The gap is
