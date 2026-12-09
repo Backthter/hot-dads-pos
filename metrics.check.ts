@@ -55,6 +55,8 @@ import { pickerOrder } from './src/app/inventory/StockPicker';
 import { recipeOrder } from './src/app/inventory/AssignScreen';
 import { inventoryCaption, ordersCaption } from './src/app/components/HomeScreen';
 import * as XLSX from 'xlsx';
+import { readFileSync } from 'node:fs';
+import { contrastRatio, readableOn } from './src/app/ui/tokens';
 import { buildSalesReportWorkbook, buildSummaryWorkbook } from './src/app/analytics/workbook';
 import { RUPEE_FORMAT, salesReportSheets, type SalesReportInput } from './src/app/analytics/salesReport';
 import { takeOffRefusal } from './src/app/inventory/ItemSheet';
@@ -3303,6 +3305,75 @@ console.log('\nIdle cutoff');
   // The regression: a closed pad read as permission — a workbook with
   // revenue in it and no PIN.
   check('  pad closed, still locked → cancel, nothing exported', afterExportPin(true, false, true), 'cancel');
+}
+
+/* ----------------------------------------------- Phase 7: contrast (D2) */
+{
+  console.log('\nPhase 7 — body text clears 7:1 in both looks');
+  // The values the browser uses, read from the stylesheet itself, so a palette
+  // edit that drops below 7:1 fails here rather than at the stall.
+  const css = readFileSync('src/styles/index.css', 'utf8');
+  // Every block with this selector, merged in order — the stylesheet has more
+  // than one `:root`, and all of them apply.
+  const block = (selector: string): Record<string, string> => {
+    const vars: Record<string, string> = {};
+    let at = css.indexOf(`${selector} {`);
+    if (at < 0) throw new Error(`no ${selector} block in index.css`);
+    while (at >= 0) {
+      const body = css.slice(at, css.indexOf('}', at));
+      for (const m of body.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})/g)) vars[m[1]] = m[2].toLowerCase();
+      at = css.indexOf(`${selector} {`, at + 1);
+    }
+    return vars;
+  };
+  const current = block(':root');
+  // Darker overrides surfaces only; text comes from :root.
+  const darker = { ...current, ...block('html.look-darker:not(.light)') };
+  const r2c = (n: number) => Math.round(n * 100) / 100;
+
+  // Luminance by hand (WCAG: c/255, then c/12.92 at or below 0.03928, else
+  // ((c + 0.055) / 1.055)^2.4; L = 0.2126 R + 0.7152 G + 0.0722 B):
+  //   #fafafa  250/255 = 0.98039 → 0.95597 each channel        → L 0.95597
+  //   #09090b  9/255 = 0.03529 → 0.00273; 11/255 = 0.04314 → 0.00335
+  //            0.00273 × 0.9278 + 0.00335 × 0.0722             → L 0.00278
+  //   #08080a  8/255 → 0.00243; 10/255 = 0.03922 → 0.00304     → L 0.00247
+  //   #27272a  39/255 → 0.02029; 42/255 → 0.02315              → L 0.02050
+  //   #131316  19/255 → 0.00651; 22/255 → 0.00802              → L 0.00662
+  check('contrast: black on white is 21', contrastRatio('#000000', '#ffffff'), 21);
+  check('  a colour on itself is 1', contrastRatio('#27272a', '#27272a'), 1);
+  check('  either order', r2c(contrastRatio('#09090b', '#fafafa')), r2c(contrastRatio('#fafafa', '#09090b')));
+  // readableOn now shares the luminance; its answers must not move.
+  check('  readableOn unchanged: dark text on amber', readableOn('#FE9A00'), '#0B0B0F');
+  check('  … and white on purple', readableOn('#8B5CD6'), '#FFFFFF');
+
+  check('the stylesheet: Current is the palette as it was',
+    [current['--app-bg'], current['--app-surface'], current['--app-text']], ['#09090b', '#27272a', '#fafafa']);
+  check("  Darker is D1's",
+    [darker['--app-bg'], darker['--app-surface'], darker['--app-bg-darker']], ['#08080a', '#131316', '#050506']);
+  // An input well sits below the page in Darker (#050506 under #08080a); in
+  // Current it sits above it (#18181b over #09090b), which is what D1 fixes.
+  check("  Darker's well is darker than its page",
+    contrastRatio(darker['--app-bg-darker'], '#000000') < contrastRatio(darker['--app-bg'], '#000000'), true);
+
+  // (0.95597 + 0.05) / (0.00278 + 0.05) = 1.00597 / 0.05278 = 19.06
+  check('  Current: text on page 19.06', r2c(contrastRatio(current['--app-text'], current['--app-bg'])), 19.06);
+  // 1.00597 / (0.02050 + 0.05) = 1.00597 / 0.07050 = 14.27
+  check('  Current: text on panel 14.27', r2c(contrastRatio(current['--app-text'], current['--app-surface'])), 14.27);
+  // 1.00597 / (0.00247 + 0.05) = 1.00597 / 0.05247 = 19.17
+  check('  Darker: text on page 19.17', r2c(contrastRatio(darker['--app-text'], darker['--app-bg'])), 19.17);
+  // 1.00597 / (0.00662 + 0.05) = 1.00597 / 0.05662 = 17.77
+  check('  Darker: text on panel 17.77', r2c(contrastRatio(darker['--app-text'], darker['--app-surface'])), 17.77);
+  const pairs: [string, Record<string, string>, string][] = [
+    ['Current page', current, '--app-bg'], ['Current panel', current, '--app-surface'],
+    ['Darker page', darker, '--app-bg'], ['Darker panel', darker, '--app-surface'],
+  ];
+  check('  every body-text pair clears 7:1',
+    pairs.filter(([, look, bg]) => contrastRatio(look['--app-text'], look[bg]) < 7).map(([name]) => name), []);
+  // The wrong answer, so the rule is seen to bite: muted text, #71717b
+  // (L 0.16751), on the page is 0.21751 / 0.05278 = 4.12 — it would fail.
+  // Muted is captions, not body text (see OPEN.md).
+  check('  muted text on the page is 4.12, which would fail 7:1',
+    r2c(contrastRatio(current['--app-text-muted'], current['--app-bg'])), 4.12);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);

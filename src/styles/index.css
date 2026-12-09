@@ -185,6 +185,23 @@ html {
   --sidebar-bg: #18181b;
 }
 
+/* The Darker look (Phase 7, D1; ADR-043) — tried behind Settings' *Look*
+   switch before the owner commits to it. Surfaces only:
+   - the page goes to near-black;
+   - a panel becomes a real step above it, so elevation reads without a border
+     doing all the work;
+   - an input well goes *below* the page, so a field reads as recessed (today
+     the well, #18181b, is lighter than the page it sits in);
+   - the parked sidebar follows the panels, or it would stay the one grey thing.
+   Dark theme only: with Light mode on, `.light` wins and this does nothing.
+   Body text against these is held to 7:1 by `metrics.check.ts`. */
+html.look-darker:not(.light) {
+  --app-bg: #08080a;
+  --app-surface: #131316;
+  --app-bg-darker: #050506;
+  --sidebar-bg: #131316;
+}
+
 .light {
   --app-bg: #fafafa;
   --app-surface: #e4e4e7;

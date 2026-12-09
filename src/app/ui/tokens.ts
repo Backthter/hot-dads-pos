@@ -35,8 +35,8 @@ export function shade(hex: string, amount: number): string {
   return `#${[r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')}`;
 }
 
-/** Black or white, whichever stays legible on top of `hex`. */
-export function readableOn(hex: string): string {
+/** WCAG relative luminance of `#rgb` / `#rrggbb`: 0 for black, 1 for white. */
+export function relativeLuminance(hex: string): number {
   const h = hex.replace('#', '');
   const full = h.length === 3 ? h.split('').map(c => c + c).join('') : h;
   const n = parseInt(full, 16);
@@ -44,8 +44,26 @@ export function readableOn(hex: string): string {
     const s = c / 255;
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
   });
-  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return luminance > 0.42 ? '#0B0B0F' : '#FFFFFF';
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** Black or white, whichever stays legible on top of `hex`. */
+export function readableOn(hex: string): string {
+  return relativeLuminance(hex) > 0.42 ? '#0B0B0F' : '#FFFFFF';
+}
+
+/**
+ * WCAG contrast between two colours, 1 (none) to 21 (black on white), in
+ * either order.
+ *
+ * Body text has to clear **7:1** against the background in every look
+ * (Phase 7, D2). In a kitchen, in daylight, with grease on the screen, that is
+ * a working requirement, not a compliance one, and the checks hold the actual
+ * values in `styles/index.css` to it.
+ */
+export function contrastRatio(a: string, b: string): number {
+  const [hi, lo] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
 }
 
 /* ----------------------------------------------------------------- sections */
