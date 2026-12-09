@@ -376,6 +376,59 @@ setting the period to the year.
 ---
 
 
+## *2 Classic + 1 Extra cheese* does not say which Classic
+
+**Found:** 1F (the known limit of ADR-031's D5) · **Take it:** only if a stall
+asks
+**Where:** `CartItem.addOnTo` names the parent *item*, not one of its units.
+
+**What happens if it is not fixed:** the ticket says *x2 Classic, +1 Extra
+cheese*, and the grill decides which burger gets it. At a stall that is the
+normal way to say it. The fix, if it is ever needed, is to split the line — one
+Classic with cheese, one without — not to give add-ons a unit index.
+
+---
+
+## The cart's remove button is hover-only, like Void was
+
+**Found:** 1F · **Take it:** Phase 4 or 7, with the cart's layout
+**Where:** `src/app/screens/OrderModeScreen.tsx` — the trash button on a cart
+line is `opacity-0 group-hover:opacity-100`.
+
+**What happens if it is not fixed:** the same defect 1F fixed for Void: on the
+touchscreen the button is invisible until tapped blind. It still works when hit,
+and add-on lines have visible − and + of their own. Not fixed here because the
+brief scoped this phase to the board's void and the add-on lines.
+
+---
+
+## An oversell is attached to every line of its item, add-ons included
+
+**Found:** 1F · **Take it:** unassigned — low impact
+**Where:** `linkOversellsToOrder` in `src/app/state/useOrders.ts` — maps the
+pending oversells by `menuItemId` and stamps the count on every line with that
+id.
+
+**What happens if it is not fixed:** an order with *Extra cheese* on two burgers
+that ran out of cheese gets the oversold count on both cheese lines, so
+`itemPerformance.oversold` and *Ran out* count it twice. Only reachable with the
+same add-on on two burgers in one order, while the shelf is short.
+
+---
+
+## Add-ons appear as their own rows wherever items are listed
+
+**Found:** 1F · **Take it:** nothing to take — recorded so it is not mistaken for
+a bug
+**Where:** Business table, *Bought together* (`attachmentPairs`), the orders
+explorer, the export.
+
+**What this is:** correct by design (ADR-031) — *Extra cheese* sold 140 times is
+a fact worth seeing, and a pair *Classic + Extra cheese* with high lift is the
+expected result, not a finding. Phase 6 decides whether the export marks them.
+
+---
+
 ## Actual food cost fell for periods containing positive corrections
 
 **Found:** 1A · **Take it:** nothing to take — recorded so it is not mistaken

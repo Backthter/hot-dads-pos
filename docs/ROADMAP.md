@@ -1,11 +1,11 @@
 # Where this is
 
-**Now:** Phase 1F — the board and the counter: void from the ticket menu, add-ons, the burger tally
+**Now:** Phase 1G — a simpler stockroom: Shelf · Recipes · History, one sheet per item, a pop-up stock grid
 **Default branch:** `master`
-**Checks:** 550 in `metrics.check.ts`, all passing — verified at the end of
-1C-iv. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
+**Checks:** 593 in `metrics.check.ts`, all passing — verified at the end of
+1F. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
 writes a `package-lock.json` and flattens the layout.
-**Next ADR:** 030 — `02-DECISIONS.md` ends at ADR-029
+**Next ADR:** 033 — `02-DECISIONS.md` ends at ADR-032
 
 This page is an index of plans, not a plan. One line per phase. If it takes ten
 minutes to read, it has stopped doing its job.
@@ -27,6 +27,7 @@ Updated by every phase, as part of that phase's work.
 | **1C-iii-a** | The Finance table, one row per session with the event that totals them; `breakEvenCrossing` — the ticket that paid for the day, measured per ticket so it cannot move; the table primitive 1C-iv reuses | 024 |
 | **1C-iii-b** | History · Money — receipts, cost entries and sales in one column; a cash ledger shows a per-event cost where it was paid while Finance holds it back; one row per cost entry with the amount always resolved to rupees; the query language and its builder stop being about orders | 025–026 |
 | **1C-iv** | The Inventory table — cover in *services* of a usual market, not days; count variance as the sum of the counts; History · Stock, the last empty state; Business as two tables with share of profit over costed items only; Finance gains revenue per hour and loses its duplicate panel | 027–029 |
+| **1F** | Void from the ticket menu on release, undo as the safety net, and a void takes its open edit; add-ons as menu items sold on their own line, attached to a parent; declared patties and a burger tally per ticket, section and cart | 030–032 |
 
 ## Next
 
@@ -34,7 +35,6 @@ Updated by every phase, as part of that phase's work.
 
 | | | |
 |---|---|---|
-| **1F** | The board and the counter | void from the ticket menu; add-ons for menu items (extra cheese, extra patty); a burger/item tally per ticket and per section — in `plan/V1-REMAINING-PROMPT.md` |
 | **1G** | A simpler stockroom | Shelf · Recipes · History; one sheet per stock item (add, use up, count, edit); a pop-up stock grid for recipes; dropdowns stop closing when scrolled — in `plan/V1-REMAINING-PROMPT.md` |
 | **1E** | Forecasting | session pace curves and within-day projection; prep forecasting from demand quantiles |
 | **2** | Inventory and units | continuous unit entry; portions (grams per patty); Drain → Delete; the unassigned-recipe badge |
