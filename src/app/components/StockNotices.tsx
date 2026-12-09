@@ -98,11 +98,13 @@ export function LowStockNotice({
  * but it names the ingredient that ran out.
  */
 export function SoldOutPrompt({
-  prompt, onCancel, onConfirm,
+  prompt, onCancel, onConfirm, onIgnore,
 }: {
   prompt: { menuItem: MenuItem; estimate: ProductEstimate } | null;
   onCancel: () => void;
   onConfirm: () => void;
+  /** Add anyway, and stop asking for this item until it is in stock again. */
+  onIgnore: () => void;
 }) {
   useEffect(() => {
     if (!prompt) return;
@@ -214,8 +216,19 @@ export function SoldOutPrompt({
               </motion.button>
             </div>
 
+            <motion.button
+              whileTap={{ scale: 0.98 }}
+              onClick={onIgnore}
+              data-sold-out-ignore
+              className="w-full h-[40px] mt-[10px] rounded-[10px] text-[13px] font-semibold border"
+              style={{ borderColor: `${DANGER}55`, color: DANGER, background: 'transparent' }}
+            >
+              Add anyway, and don&rsquo;t ask again for {prompt.menuItem.name}
+            </motion.button>
+
             <p className="text-[var(--app-text-muted)] text-[11px] text-center mt-[10px]">
               Adding anyway still deducts the stock. It will sit at zero until it is topped up.
+              Not asking again lasts until {prompt.menuItem.name} is back in stock.
             </p>
           </motion.div>
         </motion.div>
