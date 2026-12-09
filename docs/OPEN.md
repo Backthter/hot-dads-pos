@@ -319,60 +319,62 @@ expensive order.
 
 ---
 
-## `financeRows` takes `now`, does not use it, and rebuilds every five seconds
+## `metrics.check.ts` is never typechecked
 
-**Found:** 1C-iii-b · **Take it:** 1C-iv, with the Finance tab's layout
-**Where:** the `financeTableRows` memo at
-`src/app/analytics/AnalyticsView.tsx:370`, whose dependency array ends in `now`.
+**Found:** 1C-iii-b (handoff, unfiled until 1C-iv) · **Take it:** unassigned —
+a tooling change
+**Where:** `tsconfig.json` — `"include": ["src", "demo/data.ts"]`. The check file
+is run by `tsx`, which strips types without checking them.
 
-**What happens if it is not fixed:** `financeRows` documents that it takes `now`
-and deliberately never reads it — every figure on a row is a fact about a period
-the scope has already fixed. The memo lists it anyway, so during a live session
-the whole Finance table, including a `breakEvenCrossing` per row, is rebuilt on
-every five-second tick to produce an identical answer. Nothing is wrong on
-screen; it is wasted work in exactly the place ADR-009 was written about, at
-exactly the time the machine is busiest.
+**What happens if it is not fixed:** a check can pass an argument a function no
+longer takes, or build a fixture of the wrong shape, and still run. 1C-iv met
+exactly this: removing `now` from `financeRows` left five call sites in the
+check file passing it, and nothing complained. They were removed by hand. A
+fixture cast with `as` hides worse.
 
-**Why it was deferred:** removing `now` from the array is one line and looks
-like a lint fix, but it makes the dependency array deliberately disagree with
-the function's signature — which is only safe while `financeRows` genuinely
-ignores it, and the signature exists precisely so a later column *can* use it.
-The clean fix is to stop passing `now` until something needs it. That is a
-signature change to a function 1C-iv is about to add columns to.
+**Why it was deferred:** adding the file to `include` will surface every
+pre-existing loose fixture at once, which is a session of its own, not a line in
+a phase about tables.
 
-**Urgent when:** a Finance column starts depending on the clock, at which point
-the arrangement has to be decided rather than inherited. `moneyLedger` took the
-other route in 1C-iii-b — no `now` at all — and is the worked example.
+**Urgent when:** a signature used by the checks changes. Grep the check file by
+hand until then.
 
 ---
 
----
+## The demo finance fingerprint only holds in the zone it was taken in
 
-## Finance computes its per-session figures twice
+**Found:** 1C-iv · **Take it:** nothing to take unless it fails elsewhere
+**Where:** `metrics.check.ts`, *finance, after 1C-iv* — `identical to before D7`.
 
-**Found:** 1C-iii-a · **Take it:** 1C-iv, with the tab's layout
-**Where:** `src/app/analytics/tabs/FinanceTab.tsx` — the *Sessions in scope*
-panel, fed by `sessionPerformance`, sitting under the table fed by
-`financeRows`.
+**What this is:** the check that `financeRows` lost `now` without changing a row
+compares a hash of the demo dataset's rows. The demo is anchored to local
+midnight, so in another time zone the orders land at other hours, the rows
+differ, and that one check fails while the row count beside it passes. It was
+taken in UTC+5.
 
-**What happens if it is not fixed:** both walk the same orders and both produce
-a per-session `Totals`. Today they cannot disagree — each calls `totalsFor` over
-`ordersForSession` — but the screen now shows a session's takings and ticket
-count twice, from two computations, and that is the exact shape of the defect
-ADR-014 was written about: two functions answering one question until the day
-one of them is edited.
-
-**Why it was deferred:** the panel is not wrong and its one distinctive figure —
-revenue per trading hour — is not in the table. Folding it in means adding a
-column and deleting a panel, which is a decision about the tab's layout, and
-1C-iii-a was briefed to add a table rather than to rearrange what was already
-there.
-
-**Urgent when:** either figure is edited, or a third caller wants per-session
-totals. Whoever adds the revenue-per-hour column should delete the panel in the
-same change.
+**Urgent when:** the checks are run anywhere else. Re-take the fingerprint there
+from the commit before 1C-iv's Task 6 rather than deleting the check.
 
 ---
+
+## History · Stock has no *Show everything*
+
+**Found:** 1C-iv · **Take it:** whoever is asked for it
+**Where:** `src/app/analytics/StockHistory.tsx`; rows bounded in
+`AnalyticsView`'s `stockHistoryRows`.
+
+**What this is:** History · Money can widen past the period; Stock cannot. It is
+bounded by the period on purpose, so a figure tapped on Inventory and the lines it
+opens cover the same range and add up. A year of one item's movements means
+setting the period to the year.
+
+**Urgent when:** somebody asks. Not a correctness issue.
+
+---
+
+
+---
+
 
 ## Actual food cost fell for periods containing positive corrections
 
@@ -409,3 +411,7 @@ Kept so that a later reading knows the register got shorter on purpose.
 | The break-even KPI definition said "per-sale costs", a category ADR-012 removed | 1A-ii | 1C-ii-b — it now names the three scaling bases. A fourth instance of the phrase, in a doc comment on `ItemBreakEven`, went with it |
 | A per-event cost on an event of one read as though the figure were hiding money from itself | 1C-ii-a | 1C-ii-b, **ADR-023** — in the panel's words, not in `breakEven`. Three checks pin the arithmetic so a later session cannot fix the pedantry in the engine |
 | The basis-switch guard was one line in an `onClick` that nothing checked | review (mis-reported as open) | 1C-ii-b — extracted as `targetAfterBasisChange` in `lib/sessions.ts`, twelve checks, **before** the component was rewritten. The defect itself closed in 1A-ii by `4fd29c2`; see the correction note at the end of `BUG-FIXES.md` |
+| `financeRows` took `now`, did not use it, and rebuilt every five seconds | 1C-iii-b | 1C-iv, Task 6 — the parameter is gone (following `moneyLedger`); the demo's rows are checked identical before and after. Revenue per hour takes its hours beside the rows in `AnalyticsView` |
+| Finance computed its per-session figures twice | 1C-iii-a | 1C-iv, Task 6 — *Sessions in scope* deleted; its one distinctive figure is the table's *Revenue / hour* column |
+| An event row's *Passed B/E at* named a ticket without its session | 1C-iii-b (handoff, never filed) | 1C-iv, Task 6 — `crossingLabel` prefixes the session's day on an event row; the crossing carries `sessionId` |
+| History · Stock was an empty state | 1C-i | 1C-iv, Task 5 |

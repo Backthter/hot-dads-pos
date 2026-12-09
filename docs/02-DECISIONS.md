@@ -1437,3 +1437,95 @@ screen answering the question it is titled with.
 
 *Showing the rate and letting the reader multiply.* That is the defect, written
 down as a feature.
+
+---
+
+## ADR-027 — Cover is counted in services, not days
+
+**Status:** accepted · 2026-12 · Supersedes `PHASE-1.md` C3's *Days cover*
+
+**Context:** `PHASE-1.md` C3 specified the Inventory table's cover column as
+*days cover*. The review (`plan/PHASE-1-REVIEW.md` R1) found that wrong for this
+business, and `consumptionRate`'s own comment had already said why: the stall
+trades event days with dead fortnights between them. Use is measured per
+*trading* hour for that reason. Dividing the trading hours left by a calendar day
+gives a number like *0.2 days* for a box of patties that will see out two
+markets — true of nothing anybody plans with.
+
+**Decision:** `inventoryRows` returns cover as `{ kind: 'services' | 'hours';
+value } | null`.
+
+- **Services** = trading hours left (on hand ÷ `consumptionRate.perHour`) ÷ the
+  **median** trading hours of sessions that had ended by `asOf`. The median,
+  because one long festival would otherwise make every ordinary Saturday look
+  short.
+- With **fewer than three** past sessions there is no usual service to divide by,
+  so the figure is given in **hours** and the screen says so.
+- **Unreliable consumption** (`rate.reliable === false`) is `null`, shown `—`.
+- It is a **projection** and labelled one (convention 5): it is a function of the
+  rate so far, not a target.
+
+There is no `days` kind, and a check asserts no branch returns one.
+
+**Rejected:** *Days, as C3 had it* — above. *Hours only* — honest, and it
+leaves the reader to divide by a service length they carry in their head. *The
+mean service length* — one outlier moves every row.
+
+---
+
+## ADR-028 — Count variance is the sum of the counts' deltas
+
+**Status:** accepted · 2026-12 · From `plan/PHASE-1-REVIEW.md` R2
+
+**Context:** The Inventory table has a *Count variance* column. A stock take
+already writes each count as a `stocktake` movement whose `delta` is *counted −
+expected* — the variance, recorded at the moment it was measured.
+
+**Decision:** Count variance for an item over a range is the **sum of the
+effective `stocktake` rows' `delta`** in that range. No count in range is
+`null` (`—`), not `0`: *nothing was counted* and *the count matched* are
+different findings. Effective rows only (ADR-017), so an undone count found
+nothing — checked, with the wrong answer.
+
+**Rejected:** *Re-deriving expected stock from the ledger at each count's
+moment and comparing.* That is what the count already did when it wrote the
+delta; doing it again is a second function answering the same question
+(ADR-014's lesson). *Valuing it in rupees here.* `shrinkageValue` already
+values count shortfalls for Finance; this column is a quantity so it stays
+visible under the revenue PIN.
+
+---
+
+## ADR-029 — Business is tables, not a dashboard; share of profit excludes the uncosted
+
+**Status:** accepted · 2026-12 · From `PHASE-1.md` C5
+
+**Context:** Business was a KPI grid over a revenue chart over four ranked lists
+and a sparkline trend. A shop asks it *which of these earns, and which is
+falling off*, which a sortable table answers and a dashboard makes you assemble.
+C5: no sparklines, no donuts, no KPI grid.
+
+**Decision:** Two tables from `businessRows` — **items, then categories** —
+with *Sold · Revenue · Cost · Margin today · Realised margin · Share of profit ·
+Trend · Ran out*. Figures that are on neither table and not on Finance's table
+move **below the tables as plain panels**: collected, cash/transfer, discount
+rate, gross margin, voids, food cost and its variance, revenue per trading hour
+and the busiest hours, break-even by item, bought-together. The phase document
+lists where every removed card went.
+
+**Share of profit** = an item's gross profit ÷ the gross profit of all
+**costed** items. An uncosted item's share is `null` and it is **excluded from
+the denominator**, and a footnote under the table says how many were. Counting
+its cost as zero would make its whole revenue profit and shrink every other
+item's share to make room — invariant 2's failure arriving as a percentage.
+A category is only as costed as its least costed member.
+
+*Trend* is the existing popularity trend — change in units between the last two
+sessions — and is labelled **Trend**, never a prediction. *Ran out* is `null`
+for an item that has never oversold and `0` for one that has, just not in the
+period.
+
+**Rejected:** *Keeping the KPI cards above the tables.* Four of them duplicate
+Finance's table columns, and two surfaces carrying one number is the shape of
+ADR-014. *Counting the uncosted at zero cost* — above. *Leaving uncosted items
+out of the table* — they sold; hiding a row is worse than a `—` in it.

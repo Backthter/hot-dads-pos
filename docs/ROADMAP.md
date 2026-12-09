@@ -1,11 +1,11 @@
 # Where this is
 
-**Now:** Phase 1C-iv — the Inventory and Business tables, and History · Stock
+**Now:** Phase 1F — the board and the counter: void from the ticket menu, add-ons, the burger tally
 **Default branch:** `master`
-**Checks:** 493 in `metrics.check.ts`, all passing — verified at the end of
-1C-iii-b. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
+**Checks:** 550 in `metrics.check.ts`, all passing — verified at the end of
+1C-iv. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
 writes a `package-lock.json` and flattens the layout.
-**Next ADR:** 027 — `02-DECISIONS.md` ends at ADR-026
+**Next ADR:** 030 — `02-DECISIONS.md` ends at ADR-029
 
 This page is an index of plans, not a plan. One line per phase. If it takes ten
 minutes to read, it has stopped doing its job.
@@ -26,6 +26,7 @@ Updated by every phase, as part of that phase's work.
 | **1C-ii-b** | Both pickers show what an event contains; the cost form names its target in words and offers to make an event of a lone session; `per-unit` costs target items or a category; `resolveCosts` returns a blended rate beside a per-item one | 022–023 |
 | **1C-iii-a** | The Finance table, one row per session with the event that totals them; `breakEvenCrossing` — the ticket that paid for the day, measured per ticket so it cannot move; the table primitive 1C-iv reuses | 024 |
 | **1C-iii-b** | History · Money — receipts, cost entries and sales in one column; a cash ledger shows a per-event cost where it was paid while Finance holds it back; one row per cost entry with the amount always resolved to rupees; the query language and its builder stop being about orders | 025–026 |
+| **1C-iv** | The Inventory table — cover in *services* of a usual market, not days; count variance as the sum of the counts; History · Stock, the last empty state; Business as two tables with share of profit over costed items only; Finance gains revenue per hour and loses its duplicate panel | 027–029 |
 
 ## Next
 
@@ -33,7 +34,6 @@ Updated by every phase, as part of that phase's work.
 
 | | | |
 |---|---|---|
-| **1C-iv** | Things | the Inventory and Business tables; History · Stock — *Services* of cover, not days, and count variance as defined in `plan/PHASE-1-REVIEW.md` R1–R2 |
 | **1F** | The board and the counter | void from the ticket menu; add-ons for menu items (extra cheese, extra patty); a burger/item tally per ticket and per section — in `plan/V1-REMAINING-PROMPT.md` |
 | **1G** | A simpler stockroom | Shelf · Recipes · History; one sheet per stock item (add, use up, count, edit); a pop-up stock grid for recipes; dropdowns stop closing when scrolled — in `plan/V1-REMAINING-PROMPT.md` |
 | **1E** | Forecasting | session pace curves and within-day projection; prep forecasting from demand quantiles |
