@@ -2232,6 +2232,144 @@ export function moneyLedger(input: {
 
 /* ------------------------------------------------------------ void rate */
 
+/* -------------------------------------------------------- the business table */
+
+export interface BusinessRow {
+  /** Menu item id, or the category name on a category row. */
+  id: string;
+  name: string;
+  category: string;
+  /** Units made, deal components credited (see `itemPerformance`). */
+  sold: number;
+  revenue: number;
+  /** Frozen line costs. Null when any line sold had none (invariant 2). */
+  cost: number | null;
+  /** Today's price against today's recipe, as a percentage. */
+  marginToday: number | null;
+  /** What actually sold at the costs frozen on it, as a percentage. */
+  realisedMargin: number | null;
+  /** This row's gross profit as a share of every costed row's (ADR-029). */
+  shareOfProfit: number | null;
+  /**
+   * Change in units between the last two sessions, as a percentage; `'new'`
+   * when it did not sell in the earlier one. A trend, never a prediction.
+   */
+  trend: number | 'new' | null;
+  /** Units asked for that the shelf could not make. Null when it never happened. */
+  ranOut: number | null;
+}
+
+/**
+ * The Business table: one row per item, then one per category.
+ *
+ * Every figure here already existed — `itemPerformance` for what sold and what
+ * it cost, `itemMargins` for the two margins, `popularityTrend` for the trend —
+ * and this only lines them up, so the table cannot disagree with the engine.
+ *
+ * **Share of profit excludes the uncosted** (ADR-029). An item whose cost is not
+ * on file has an unknown profit; counting its cost as zero would make its
+ * whole revenue profit and shrink every other item's share to make room, which
+ * is invariant 2's failure arriving as a percentage. So its share is `null` and
+ * the denominator is the costed items alone. The screen says so under the table.
+ *
+ * **Ran out** is `null` for an item that has never had an oversell recorded,
+ * and `0` for one that has, just not in this period — "never" and "not this
+ * time" are different things to know about a burger.
+ *
+ * Add-ons and deals are items like any other here. Nothing is special-cased.
+ */
+export function businessRows(input: {
+  items: ItemPerformance[];
+  margins: ItemMargin[];
+  trend: PopularityTrend[];
+  /** Every oversell on record, to tell "never ran out" from "not this period". */
+  oversells: OversellEvent[];
+}): { items: BusinessRow[]; categories: BusinessRow[] } {
+  const { items, margins, trend, oversells } = input;
+  const marginOf = new Map(margins.map(m => [m.menuItemId, m]));
+  const trendOf = new Map(trend.map(t => [t.menuItemId, t]));
+  const everRanOut = new Set(oversells.map(o => o.menuItemId));
+  for (const item of items) if (item.oversold > 0) everRanOut.add(item.menuItemId);
+
+  // Only costed rows carry a known profit, so only they make up the whole.
+  const costedProfit = items
+    .filter(i => i.costed)
+    .reduce((sum, i) => sum + i.grossProfit, 0);
+  const shareOf = (profit: number) => (costedProfit > 0 ? profit / costedProfit : null);
+
+  const trendValue = (t: PopularityTrend | undefined): BusinessRow['trend'] => {
+    if (!t || t.points.length < 2) return null;
+    if (t.changePct !== null) return t.changePct;
+    return t.latestUnits > 0 ? 'new' : null;
+  };
+
+  const rows: BusinessRow[] = items.map(item => {
+    const margin = marginOf.get(item.menuItemId);
+    return {
+      id: item.menuItemId,
+      name: item.name,
+      category: item.category || 'Uncategorised',
+      sold: item.units,
+      revenue: item.netRevenue,
+      cost: item.costed ? item.cogs : null,
+      marginToday: margin?.today?.marginPct ?? null,
+      realisedMargin: margin?.realised?.marginPct ?? null,
+      shareOfProfit: item.costed ? shareOf(item.grossProfit) : null,
+      trend: trendValue(trendOf.get(item.menuItemId)),
+      ranOut: everRanOut.has(item.menuItemId) ? item.oversold : null,
+    };
+  });
+
+  const byCategory = new Map<string, { rows: BusinessRow[]; perf: ItemPerformance[] }>();
+  items.forEach((item, index) => {
+    const name = rows[index].category;
+    const group = byCategory.get(name) ?? { rows: [], perf: [] };
+    group.rows.push(rows[index]);
+    group.perf.push(item);
+    byCategory.set(name, group);
+  });
+
+  const categories: BusinessRow[] = [...byCategory.entries()].map(([name, group]): BusinessRow => {
+    // A category is only as costed as its least costed item. Summing the known
+    // costs and leaving the rest out would report a margin for revenue whose
+    // cost is partly unknown — the flattering answer, produced automatically.
+    const allCosted = group.perf.every(i => i.costed);
+    const revenue = group.rows.reduce((sum, r) => sum + r.revenue, 0);
+    const cost = allCosted ? group.perf.reduce((sum, i) => sum + i.cogs, 0) : null;
+    const profit = allCosted ? group.perf.reduce((sum, i) => sum + i.grossProfit, 0) : null;
+
+    // Today's margin across the category, weighted by what sold. Null when any
+    // member has no complete recipe today.
+    const sides = group.rows.map(r => ({ r, m: marginOf.get(r.id)?.today ?? null }));
+    const todayKnown = sides.every(s => s.m !== null);
+    const todayPrice = sides.reduce((sum, s) => sum + (s.m?.price ?? 0) * s.r.sold, 0);
+    const todayGross = sides.reduce((sum, s) => sum + (s.m?.grossPerUnit ?? 0) * s.r.sold, 0);
+
+    const latest = group.rows.reduce((sum, r) => sum + (trendOf.get(r.id)?.latestUnits ?? 0), 0);
+    const previous = group.rows.reduce((sum, r) => sum + (trendOf.get(r.id)?.previousUnits ?? 0), 0);
+    const anyTrend = group.rows.some(r => r.trend !== null);
+    const ranOut = group.rows.some(r => r.ranOut !== null)
+      ? group.rows.reduce((sum, r) => sum + (r.ranOut ?? 0), 0)
+      : null;
+
+    return {
+      id: `category:${name}`,
+      name,
+      category: name,
+      sold: group.rows.reduce((sum, r) => sum + r.sold, 0),
+      revenue,
+      cost,
+      marginToday: todayKnown && todayPrice > 0 ? (todayGross / todayPrice) * 100 : null,
+      realisedMargin: profit !== null && revenue > 0 ? (profit / revenue) * 100 : null,
+      shareOfProfit: profit !== null ? shareOf(profit) : null,
+      trend: !anyTrend ? null : previous > 0 ? ((latest - previous) / previous) * 100 : latest > 0 ? 'new' : null,
+      ranOut,
+    };
+  }).sort((a, b) => b.revenue - a.revenue);
+
+  return { items: rows, categories };
+}
+
 export interface VoidStats {
   voided: number;
   live: number;

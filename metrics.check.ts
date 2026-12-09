@@ -7,7 +7,7 @@
  */
 import {
   BREAK_EVEN_BLOCKED, attachmentPairs, breakEven, breakEvenByItem, breakEvenCrossing, costSummary,
-  accumulate, deadStock, financeRows, isReceipt, moneyLedger, perUnitChargeOf,
+  accumulate, businessRows, deadStock, financeRows, isReceipt, moneyLedger, perUnitChargeOf,
   foodCost, inventoryRows, inventoryTurnover, itemMargins, itemPerformance, ledgerLevelsAt, queueBands,
   receiptValue, resolveCosts, resolveEntryAmount, resolveRange, salesMix, shrinkageValue,
   stockPurchasesValue, stockoutStats, totalsFor, voidStats,
@@ -38,7 +38,9 @@ import {
 import {
   categoryIndex, matchesSearch, parseSearch, searchHaystack, sessionIndex,
 } from './src/app/analytics/search';
-import type { CostScope, CostSummary, SalesMixEntry } from './src/app/analytics/metrics';
+import type {
+  CostScope, CostSummary, ItemMargin, ItemPerformance, PopularityTrend, SalesMixEntry,
+} from './src/app/analytics/metrics';
 import type {
   Category, CostBasis, CostEntry, InventorySnapshot, MenuItem, MenuItemStockAssignment, Order,
   OversellEvent, StockItem, StockMovement, TradingEvent, TradingSession,
@@ -2180,6 +2182,67 @@ check('inventory: at or under the threshold is low',
 // Half past five, after the return and before the waste: [32], not today's 25.
 check('inventory: an earlier asOf reads an earlier level',
   invRowsAt(twoPast, T + 5 * HOUR + 30 * 60_000)[0].onHand, 32);
+
+/* ---------------------------------------------------- the business table */
+// Three items, one of them uncosted.
+//   A  Food    10 sold  Rs 1,000 revenue, Rs 400 cost  → profit 600
+//   B  Food     5 sold  Rs   500 revenue, Rs 100 cost  → profit 400
+//   C  Drinks   3 sold  Rs   300 revenue, no cost on file
+// Costed profit is 600 + 400 = 1,000, so A's share is 0.6 and B's 0.4. C's is
+// unknown and stays out of the denominator.
+const perf = (
+  id: string, category: string, units: number, netRevenue: number, cogs: number,
+  costed: boolean, oversold = 0,
+): ItemPerformance => ({
+  menuItemId: id, name: id.toUpperCase(), category, units, netRevenue, cogs,
+  grossProfit: costed ? netRevenue - cogs : 0, marginPct: null, orders: units, costed, oversold,
+});
+const todaySide = (price: number, unitCost: number) => ({
+  price, unitCost, grossPerUnit: price - unitCost,
+  marginPct: ((price - unitCost) / price) * 100, contributionPerUnit: price - unitCost,
+});
+const bizItems = [
+  perf('a', 'Food', 10, 1000, 400, true),
+  perf('b', 'Food', 5, 500, 100, true, 2),
+  perf('c', 'Drinks', 3, 300, 0, false),
+];
+const bizMargins = [
+  { menuItemId: 'a', name: 'A', today: todaySide(100, 30), missing: [], realised: todaySide(100, 40), sold: 10, divergencePct: null, diverged: false },
+  { menuItemId: 'b', name: 'B', today: todaySide(100, 20), missing: [], realised: todaySide(100, 20), sold: 5, divergencePct: null, diverged: false },
+  { menuItemId: 'c', name: 'C', today: null, missing: ['Ice'], realised: null, sold: 3, divergencePct: null, diverged: false },
+] as ItemMargin[];
+const bizTrend = [{
+  menuItemId: 'a', name: 'A', latestUnits: 5, previousUnits: 4, changePct: 25, rankDelta: 0,
+  points: [{ bucketId: '1', label: '1', units: 4, rank: 1 }, { bucketId: '2', label: '2', units: 5, rank: 1 }],
+}] as PopularityTrend[];
+// C ran out once, long before this period. A never has.
+const bizOversells = [{ id: 'ov', menuItemId: 'c', menuItemName: 'C', quantity: 1, timestamp: T - 100 * HOUR }];
+const biz = businessRows({ items: bizItems, margins: bizMargins, trend: bizTrend, oversells: bizOversells });
+const bizRow = (id: string) => biz.items.find(r => r.id === id)!;
+check('business: share of profit, costed', bizRow('a').shareOfProfit, 0.6);
+check('business: the other costed share', bizRow('b').shareOfProfit, 0.4);
+check('business: an uncosted item has no share', bizRow('c').shareOfProfit, null);
+// The wrong answer: C's cost read as 0 makes its Rs 300 all profit, the whole
+// becomes 1,300 and A drops to 600 ÷ 1,300 = 0.4615.
+check('  not dragged down by the uncosted one', near(bizRow('a').shareOfProfit, 600 / 1300), false);
+check('business: uncosted cost is unknown', bizRow('c').cost, null);
+check('business: margin today from the recipe', bizRow('a').marginToday, 70);
+check('business: realised from what sold', bizRow('a').realisedMargin, 60);
+check('business: trend is the change in units', bizRow('a').trend, 25);
+check('business: no trend without two sessions', bizRow('b').trend, null);
+check('business: never ran out is unknown', bizRow('a').ranOut, null);
+check('business: ran out in the period', bizRow('b').ranOut, 2);
+check('business: ran out before, not now', bizRow('c').ranOut, 0);
+const food = biz.categories.find(r => r.name === 'Food')!;
+const drinks = biz.categories.find(r => r.name === 'Drinks')!;
+check('business: a category sums its items', [food.sold, food.revenue, food.cost], [15, 1500, 500]);
+// Profit 600 + 400 = 1,000 over revenue 1,500 = 66.67%.
+check('  realised margin over the category', food.realisedMargin, 66.67);
+// Today, weighted by what sold: (70 × 10 + 80 × 5) ÷ (100 × 10 + 100 × 5) = 73.33%.
+check('  margin today, weighted by units', food.marginToday, 73.33);
+check('  its share is the sum of its items', food.shareOfProfit, 1);
+check('business: a partly uncosted category is unknown',
+  [drinks.cost, drinks.shareOfProfit, drinks.realisedMargin], [null, null, null]);
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);
