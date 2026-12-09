@@ -5,7 +5,7 @@ import { Ticket } from './Ticket';
 import { type TicketAction } from './TicketActionMenu';
 import { DANGER, HINT, Tooltip, alpha } from '../ui';
 import {
-  cachedTicketTally, describeGrillOffer, describeTally, grillLoad, grillOffer, sumTallies,
+  cachedTicketTally, describeGrillOffer, describeTally, grillLoad, grillOffer, loadedOnGrill, sumTallies,
 } from '../lib/orders';
 import type { MenuItem, Order, OrderStatus } from '../types';
 
@@ -54,7 +54,7 @@ const SECTION_CONFIG: Record<string, {
 };
 
 export function Section({
-  title, status, orders, editingOrderIds, grillRoom, onEditOrder,
+  title, status, orders, editingOrderIds, grillRoom, onLoadMore, onEditOrder,
   showDelete = true, pendingDeleteId, onDelete, showTimestamp = false,
   sticky = false, minimized = false, onExpand, sectionRef, note, menuItems,
 }: {
@@ -75,6 +75,8 @@ export function Section({
    * the ticket fits; the grill section also shows it in its header.
    */
   grillRoom?: { used: number; capacity: number };
+  /** Puts more of a part-loaded grill ticket on — its *2/3 on* badge (D5). */
+  onLoadMore?: (orderId: string) => void;
   onEditOrder?: (orderId: string) => void;
   showDelete?: boolean;
   pendingDeleteId?: string | null;
@@ -104,10 +106,11 @@ export function Section({
     for (const order of orders) {
       const offer = grillOffer({ load: grillLoad(order, menuItems), loaded: 0, ...grillRoom });
       const caption = describeGrillOffer(offer);
-      // Part-fits stay disabled until partial loading lands; full is disabled
-      // for good. Either way the target says why, not just greys out.
+      // Part-fits are offered — releasing puts on what fits (D4); only a grill
+      // with no room disables the target, and then it says so rather than
+      // just greying out.
       out.set(order.id, {
-        disabled: offer.kind === 'all' ? undefined : ['grill'],
+        disabled: offer.kind === 'full' ? ['grill'] : undefined,
         labels: caption ? { grill: caption } : undefined,
       });
     }
@@ -264,6 +267,14 @@ export function Section({
                     frozen={editingOrderIds?.has(order.id) ?? false}
                     onFrozenPress={() => onEditOrder?.(order.id)}
                   />
+                  {isGrill && menuItems && order.grillLoaded !== undefined && (
+                    <PartLoadBadge
+                      order={order}
+                      menuItems={menuItems}
+                      room={grillRoom ? grillRoom.capacity - grillRoom.used : 0}
+                      onLoadMore={onLoadMore}
+                    />
+                  )}
                   {menuItems && (
                     // One muted line, the ticket's width, truncated rather than
                     // wrapped so every ticket in a row stays the same height.
@@ -300,5 +311,46 @@ export function Section({
       </div>
       )}
     </div>
+  );
+}
+
+/**
+ * *2/3 on* under a part-loaded grill ticket (Phase 3, D5).
+ *
+ * Tapping it puts on as many more as now fit. It says so only when some do:
+ * a badge that offers to load onto a full grill and then does nothing teaches
+ * people to stop tapping it. A sibling of the ticket, never inside it, so a
+ * tap here does not open the ticket menu.
+ */
+function PartLoadBadge({
+  order, menuItems, room, onLoadMore,
+}: {
+  order: Order;
+  menuItems: MenuItem[];
+  room: number;
+  onLoadMore?: (orderId: string) => void;
+}) {
+  const load = grillLoad(order, menuItems);
+  const on = loadedOnGrill(order, menuItems);
+  if (on >= load) return null;
+  const canLoad = Boolean(onLoadMore) && room > 0;
+  return (
+    <button
+      type="button"
+      disabled={!canLoad}
+      onClick={() => onLoadMore?.(order.id)}
+      data-grill-partial={order.orderNumber}
+      className="mt-[6px] flex items-center gap-[6px] px-[10px] min-h-[32px] rounded-full text-[12.5px] font-bold font-['Segoe_UI',sans-serif] disabled:cursor-default"
+      style={{
+        color: 'var(--dropzone-grill-icon)',
+        background: 'var(--dropzone-grill-bg)',
+        border: '1px solid var(--dropzone-grill-border)',
+      }}
+    >
+      {on}/{load} on
+      {canLoad && (
+        <span className="font-semibold opacity-80">· tap to put {Math.min(room, load - on)} more on</span>
+      )}
+    </button>
   );
 }

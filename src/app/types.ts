@@ -183,6 +183,16 @@ export interface Order {
   grilledAt?: number;
   readyAt?: number;
   completedAt?: number;
+
+  /**
+   * Patties of this ticket on the grill, when only some of them fit (Phase 3,
+   * ADR-039). **Absent on a grill ticket means all of it** — which is every
+   * ticket put on the grill before this existed, and every one that fitted
+   * whole. Cleared when the ticket leaves the grill. A count, not a flag,
+   * because a grill that takes two of a ticket's three patties is what
+   * actually happens at the stall.
+   */
+  grillLoaded?: number;
 }
 
 /**

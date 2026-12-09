@@ -127,7 +127,7 @@ export function OrderModeScreen({
             onScroll={e => handleBoardScroll(e.currentTarget)}
           >
             <div className="p-[20px] flex flex-col gap-[12px]">
-              <Section title="ON THE GRILL" status="grill" orders={numbered(orders.state.grill)} editingOrderIds={orders.state.editingOrderIds} grillRoom={grillRoom} onEditOrder={orders.actions.startEditingOrder} showDelete={false} menuItems={menu.state.menuItems}
+              <Section title="ON THE GRILL" status="grill" orders={numbered(orders.state.grill)} onLoadMore={orders.actions.loadMoreOnGrill} editingOrderIds={orders.state.editingOrderIds} grillRoom={grillRoom} onEditOrder={orders.actions.startEditingOrder} showDelete={false} menuItems={menu.state.menuItems}
                 sticky minimized={grillMinimized} sectionRef={grillSectionRef}
                 onExpand={() => boardScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })} />
               <Section title="PREPARING" status="preparing" orders={numbered(orders.state.preparing)} editingOrderIds={orders.state.editingOrderIds} grillRoom={grillRoom} onEditOrder={orders.actions.startEditingOrder} showDelete={false} menuItems={menu.state.menuItems} />

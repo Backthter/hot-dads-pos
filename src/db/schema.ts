@@ -57,6 +57,8 @@ export const orders = sqliteTable("orders", {
   grilledAt: integer("grilled_at"),
   readyAt: integer("ready_at"),
   completedAt: integer("completed_at"),
+  /** Patties of a part-loaded grill ticket; NULL is all of it (ADR-039). */
+  grillLoaded: integer("grill_loaded"),
   /** Stored, not derived: a session pauses overnight and its span is not its contents. */
   sessionId: text("session_id"),
   sessionTicket: integer("session_ticket"),

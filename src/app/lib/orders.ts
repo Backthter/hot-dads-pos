@@ -404,12 +404,54 @@ export function grillLoad(order: Pick<Order, 'items'>, menu: MenuItem[]): number
 }
 
 /**
+ * Patties of this ticket on the grill. Off the grill, none. On it, its
+ * `grillLoaded` when only part went on, else all of it — absent means all
+ * (ADR-039), which is every ticket grilled before partial loading existed.
+ * Capped at the load, so an edit that took a patty off a part-loaded ticket
+ * cannot leave more on the grill than the ticket has.
+ */
+export function loadedOnGrill(
+  order: Pick<Order, 'items' | 'status' | 'grillLoaded'>,
+  menu: MenuItem[],
+): number {
+  if (order.status !== 'grill') return 0;
+  const load = grillLoad(order, menu);
+  return order.grillLoaded === undefined ? load : Math.min(load, order.grillLoaded);
+}
+
+/**
  * Patties on the grill right now, across every ticket in the grill section.
  * Voided tickets are not on the board and are not counted.
  */
-export function grillUsed(orders: Pick<Order, 'items' | 'status' | 'voidedAt'>[], menu: MenuItem[]): number {
-  return orders.reduce(
-    (n, o) => (o.status === 'grill' && !o.voidedAt ? n + grillLoad(o, menu) : n), 0);
+export function grillUsed(
+  orders: Pick<Order, 'items' | 'status' | 'voidedAt' | 'grillLoaded'>[],
+  menu: MenuItem[],
+): number {
+  return orders.reduce((n, o) => (o.voidedAt ? n : n + loadedOnGrill(o, menu)), 0);
+}
+
+/**
+ * What putting a ticket on the grill writes (Phase 3, D3–D5). `null` when
+ * nothing can go on. Otherwise the ticket's new `grillLoaded`: `undefined`
+ * when all of it is on — the absent value that means *all* — or the count
+ * when only part is. Used both for a ticket moving onto the grill and for
+ * tapping a part-loaded ticket's badge to put more on.
+ */
+export function grillPut(
+  order: Pick<Order, 'items' | 'status' | 'grillLoaded'>,
+  /** The whole board, this ticket included: its own patties on the grill take room too. */
+  board: Pick<Order, 'items' | 'status' | 'voidedAt' | 'grillLoaded'>[],
+  menu: MenuItem[],
+  capacity: number,
+): { grillLoaded: number | undefined; put: number } | null {
+  const load = grillLoad(order, menu);
+  const loaded = loadedOnGrill(order, menu);
+  if (load === 0) return order.status === 'grill' ? null : { grillLoaded: undefined, put: 0 };
+  const used = grillUsed(board, menu);
+  const put = fitOnGrill({ load, loaded, used, capacity });
+  if (put === 0) return null;
+  const after = loaded + put;
+  return { grillLoaded: after >= load ? undefined : after, put };
 }
 
 /**

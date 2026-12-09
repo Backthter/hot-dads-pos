@@ -44,7 +44,8 @@ import { crossingLabel, sessionDay } from './src/app/analytics/tabs/FinanceTable
 import { presetGroup, undoPartner, visibleStockRows } from './src/app/analytics/StockHistory';
 import { buildDemoSnapshot } from './demo/data';
 import {
-  addOnsFor, describeGrillOffer, describeTally, fitOnGrill, grillLoad, grillOffer, grillUsed, groupLines, lineKey,
+  addOnsFor, describeGrillOffer, describeTally, fitOnGrill, grillLoad, grillOffer, grillPut, grillUsed, groupLines,
+  lineKey, loadedOnGrill,
   stockUsageForCart, sumTallies, ticketTally,
   voidInLists, withLineAdded, withLineRemoved,
 } from './src/app/lib/orders';
@@ -3054,6 +3055,35 @@ console.log('\nIdle cutoff');
   check('grill used: 4 + 1 = 5', grillUsed(board, demoMenu), 5);
   // Counting tickets would say 3 (or 2 without the void) — not patties.
   check('  wrong answer (tickets on the grill, 3) is not it', grillUsed(board, demoMenu) === 3, false);
+}
+
+/* --------------------------------------------- Phase 3: partial loading */
+{
+  console.log('\nPhase 3 — partial loading');
+  const meal = { items: [tl('m-meal')], status: 'grill' as const };            // 4, all on
+  const classic = { items: [tl('m-classic')], status: 'grill' as const };      // 1, all on
+  const twoDeluxe = { items: [tl('m-deluxe', 2)], status: 'preparing' as const }; // 4
+  check('loaded: off the grill is 0', loadedOnGrill(twoDeluxe, demoMenu), 0);
+  // Absent on a grill ticket is all of it: the Meal Deal is 4 on, not 0.
+  check('loaded: absent means all (4)', loadedOnGrill(meal, demoMenu), 4);
+  check('  wrong answer (absent read as 0) is not it', loadedOnGrill(meal, demoMenu) === 0, false);
+  // An edit took the ticket down to one Deluxe (2) while 3 were on: capped at 2.
+  check('loaded: capped at the load after an edit',
+    loadedOnGrill({ items: [tl('m-deluxe')], status: 'grill', grillLoaded: 3 }, demoMenu), 2);
+  // Grill: 4 + 1 = 5 of 8. Two Deluxe need 4, room 3: put 3, part-loaded at 3.
+  const board1 = [meal, classic, twoDeluxe];
+  check('put: 2 Deluxe onto 5 of 8 → 3 on', grillPut(twoDeluxe, board1, demoMenu, 8), { grillLoaded: 3, put: 3 });
+  // Now it is on at 3; the Classic leaves. Used 4 + 3 = 7, room 1, needs 1
+  // more: put 1, and 3 + 1 = 4 is all of it → absent again.
+  const partial = { ...twoDeluxe, status: 'grill' as const, grillLoaded: 3 };
+  check('grill used with a part-load: 4 + 1 + 3 = 8', grillUsed([meal, classic, partial], demoMenu), 8);
+  check('put more: room 1 finishes it → absent', grillPut(partial, [meal, partial], demoMenu, 8), { grillLoaded: undefined, put: 1 });
+  check('put more: no room → nothing', grillPut(partial, [meal, classic, partial], demoMenu, 8), null);
+  // Fries need nothing: they go on a full grill.
+  const fries = { items: [tl('m-fries')], status: 'preparing' as const };
+  check('put: Fries onto a full grill', grillPut(fries, [meal, classic, partial], demoMenu, 8), { grillLoaded: undefined, put: 0 });
+  // Everything fits → absent, never the full count written down.
+  check('put: fits whole → absent, not 4', grillPut(twoDeluxe, [classic], demoMenu, 8), { grillLoaded: undefined, put: 4 });
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
