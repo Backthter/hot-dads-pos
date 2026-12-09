@@ -991,7 +991,7 @@ function OrderSettings({
       <SettingRow
         title="Grill capacity, in patties"
         description={HINT.grillCapacity}
-        control={<NumberStepper value={capacity} min={1} max={99} onChange={v => onGrillCapacity(String(v))} />}
+        control={<NumberStepper value={capacity} min={1} max={Infinity} width={92} onChange={v => onGrillCapacity(String(Math.round(v)))} />}
         footer={grillOnBoard > capacity ? (
           <p className="text-[13px] mt-[14px] pt-[14px] border-t border-[var(--app-border)]" style={{ color: '#F79634' }}>
             There are {grillOnBoard} patties on the grill right now, which is over this limit. Nothing has
