@@ -548,6 +548,15 @@ export function OrderModeScreen({
             }
             orders.actions.setSoldOutPrompt(null);
           }}
+          onIgnore={() => {
+            const prompt = orders.state.soldOutPrompt;
+            if (prompt) {
+              onLogOversell(prompt.menuItem, prompt.estimate.bottleneck?.stockItem.id);
+              orders.actions.addToCartUnchecked(prompt.menuItem, prompt.addOnTo);
+              orders.actions.ignoreSoldOutFor(prompt.menuItem.id);
+            }
+            orders.actions.setSoldOutPrompt(null);
+          }}
         />
       </SectionTheme>  );
 }

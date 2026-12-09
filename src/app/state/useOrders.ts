@@ -95,6 +95,12 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
   const [soldOutPrompt, setSoldOutPrompt] = useState<
     { menuItem: MenuItem; estimate: ProductEstimate; addOnTo?: string } | null
   >(null);
+  /**
+   * Menu items whose sold-out prompt the user chose to stop seeing. Held in
+   * memory only, and an item leaves the set the first time it is in stock
+   * again — so a mute from one run-out does not hide the next one, days later.
+   */
+  const [ignoredSoldOut, setIgnoredSoldOut] = useState<ReadonlySet<string>>(() => new Set());
   /** Low-stock names the user has already acknowledged in Order Mode. */
   const [dismissedLowStock, setDismissedLowStock] = useState<string>('');
 
@@ -222,11 +228,30 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
   const addToCart = useCallback((menuItem: MenuItem, addOnTo?: string) => {
     const soldOut = soldOutEstimate(menuItem);
     if (soldOut) {
+      if (ignoredSoldOut.has(menuItem.id)) {
+        // Muted, not skipped: the oversell is still logged, exactly as
+        // "Add anyway" logs it, or the demand behind it is lost.
+        logOversell(menuItem, soldOut.bottleneck?.stockItem.id);
+        addToCartUnchecked(menuItem, addOnTo);
+        return;
+      }
       setSoldOutPrompt({ menuItem, estimate: soldOut, addOnTo });
       return;
     }
+    if (ignoredSoldOut.has(menuItem.id)) {
+      setIgnoredSoldOut(prev => {
+        const next = new Set(prev);
+        next.delete(menuItem.id);
+        return next;
+      });
+    }
     addToCartUnchecked(menuItem, addOnTo);
-  }, [soldOutEstimate, addToCartUnchecked]);
+  }, [soldOutEstimate, ignoredSoldOut, logOversell, addToCartUnchecked]);
+
+  /** "Add anyway, and stop asking for this item" from the sold-out prompt. */
+  const ignoreSoldOutFor = useCallback((menuItemId: string) => {
+    setIgnoredSoldOut(prev => new Set(prev).add(menuItemId));
+  }, []);
 
   /**
    * One fewer on a line. A parent taken to zero takes its add-ons with it, in
@@ -898,6 +923,7 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
       setPendingDiscountAmount,
       setCashReceived,
       setSoldOutPrompt,
+      ignoreSoldOutFor,
       setDismissedLowStock,
       createNewSession,
       switchToSession,
