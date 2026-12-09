@@ -8,7 +8,7 @@
 import {
   BREAK_EVEN_BLOCKED, attachmentPairs, breakEven, breakEvenByItem, breakEvenCrossing, costSummary,
   accumulate, businessRows, deadStock, financeRows, isReceipt, moneyLedger, perUnitChargeOf,
-  foodCost, inventoryRows, inventoryTurnover, itemMargins, itemPerformance, ledgerLevelsAt, queueBands,
+  foodCost, inventoryRows, inventoryTurnover, inventoryValue, itemMargins, itemPerformance, ledgerLevelsAt, queueBands,
   receiptValue, resolveCosts, resolveEntryAmount, resolveRange, salesMix, shrinkageValue,
   stockPurchasesValue, stockoutStats, totalsFor, voidStats,
 } from './src/app/analytics/metrics';
@@ -2542,6 +2542,22 @@ check('recipes: Water (no recipe) before Chicken Burger',
 check('  no-recipe items first', recipes[0], 'Water');
 check('  a deal is not on the grid', recipes.includes('Meal Deal'), false);
 check('  the rest alphabetical', recipes.slice(1, 4), ['Beef Deluxe', 'Chicken Burger', 'Classic Burger']);
+
+/* --- no stock figure moves (1G's regression, for Tasks 4–6 when they land) */
+// 1G rearranges stock screens and must not move a number. Recorded on the demo
+// at the 1G cut line, before the item sheet and the Shelf: waste Rs 1,564.22,
+// count variance Rs 215.93, stock bought Rs 205,257, shelf value Rs 33,890.07
+// with one uncosted item. The demo is anchored to local midnight (UTC+5 here).
+{
+  const all = { start: 0, end: Number.MAX_SAFE_INTEGER, label: 'All' };
+  const shrink = shrinkageValue(demoForStock.stockMovements, demoForStock.stockItems, all);
+  const held = inventoryValue(demoForStock.stockItems);
+  check('1G: waste and variance unchanged',
+    [Math.round(shrink.waste * 100) / 100, Math.round(shrink.variance * 100) / 100], [1564.22, 215.93]);
+  check('  stock bought unchanged',
+    stockPurchasesValue(demoForStock.stockMovements, demoForStock.stockItems, 0, Number.MAX_SAFE_INTEGER), 205257);
+  check('  shelf value unchanged', [Math.round(held.total * 100) / 100, held.uncosted], [33890.07, 1]);
+}
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);

@@ -1630,3 +1630,32 @@ count.
 150 g patty and one with two 75 g patties look the same to a recipe. *Spreading
 add-on patties evenly as fractions* — there is no such thing as one and a half
 patties on a grill.
+
+---
+
+## ADR-033 — An ingredient is chosen from a grid of the shelf; a menu item with no recipe comes first
+
+**Status:** accepted · 2026-12 · Owner's direction 2026-12-09 · Takes `V1-PERSONAL.md` 2.3's badge for Recipes only
+
+**Context:** Assign Stock chose each ingredient from the shared `Select`, a
+dropdown that closed whenever its own list scrolled (a `Popover` defect, fixed in
+the primitive in the same phase) — so on a shelf of more than about seven items
+the rest could not be reached. Even working, a dropdown of names is the wrong
+shape: a recipe is built by looking at the shelf. And *Assign new stock item*
+pre-picked the first unused item, so a row could appear holding an ingredient
+nobody chose.
+
+**Decision:** Assign Stock is **Recipes** in the UI. An ingredient is chosen —
+added or swapped — from **`StockPicker`, a `Dialog` grid** of the shelf: searchable,
+alphabetical, what is already in the recipe shown as *In recipe* and not
+pickable. A `Dialog`, not a `Popover`, so no close-on-scroll rule applies. A row
+exists only once its ingredient was chosen. Quantities step by 1 for pieces and
+10 for g/ml, and a unit is offered only where there is a choice. The grid lists
+**menu items with no recipe first**, with a *No recipe* badge (`recipeOrder`).
+
+The rest of 1G's design — one item sheet replacing Manage, Packets and Drain mode,
+*Empty* rather than *Delete* — has its own ADR when it lands.
+
+**Rejected:** *Keeping the dropdown now it scrolls* — fixes the defect and keeps
+the wrong shape. *Creating stock items from the picker* — one screen doing two
+jobs; the Shelf is where items are made.
