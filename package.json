@@ -13,7 +13,7 @@
     "check:smoke": "node smoke.check.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:dev:demo": "tauri dev --config tauri.demo.conf.json",
+    "tauri:dev:demo": "tauri dev --config src-tauri/tauri.demo.conf.json",
     "tauri:build": "tauri build",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
