@@ -543,10 +543,15 @@ A menu item that is composed of other menu items. `DealItem.menuItemId` is the
 link and `name` is a display snapshot plus the legacy fallback (ADR-006).
 
 A deal's price is **not** the sum of its components, and is never recalculated
-from them. The components total is offered as a button in the editor, because
-that is the common starting point — but the sum of the parts is the one price a
-deal is never actually sold at. `componentsTotal` in `src/app/lib/menu.ts`
-computes the offer.
+from them. Settings shows the sum as text beside the price — *Sold separately:
+Rs 1,740* — because the discount is the useful comparison; it is never written
+anywhere (Phase 4, 4.3). `soldSeparately` in `src/app/lib/menu.ts` computes it,
+and is null when a component no longer resolves. A deal's contents are shown
+under it in Settings, never behind a toggle (4.2).
+
+**Category order** (Phase 4, ADR-040). Dragging categories in Settings reorders
+a draft; the till sees nothing until **Done**, which commits the whole new order
+as one undo step (`useMenu.setCategoryOrder`).
 
 `MenuItem.unitCostOverride` was a hand-typed ingredient cost used instead of the
 one the recipe implies. **It is gone from the menu** (ADR-015). Nothing writes

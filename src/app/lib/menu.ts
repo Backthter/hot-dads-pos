@@ -1,4 +1,5 @@
 import type { Category, MenuItem } from '../types';
+import { resolveDealComponent } from './inventory';
 
 /**
  * The menu's structural rules, in one place.
@@ -75,13 +76,43 @@ export function isSystemCategory(category: Category): boolean {
   return category.system !== undefined;
 }
 
-/** What the components of a deal add up to at their own menu prices. */
-export function componentsTotal(item: MenuItem, menuItems: MenuItem[]): number {
-  if (!item.dealItems?.length) return 0;
-  return item.dealItems.reduce((sum, line) => {
-    const match = line.menuItemId
-      ? menuItems.find(m => m.id === line.menuItemId) ?? menuItems.find(m => m.name === line.name)
-      : menuItems.find(m => m.name === line.name);
-    return sum + (match ? match.price * line.quantity : 0);
-  }, 0);
+/**
+ * What a deal's contents cost bought one by one, at their own menu prices —
+ * *Sold separately: Rs 1,740* beside a Rs 1,200 deal (Phase 4, 4.3).
+ *
+ * A comparison, shown as text, and never written anywhere. It replaced a
+ * *Components total — use it* button that wrote this figure into the deal's
+ * price: the sum of the parts is the one number a deal is, by definition, not
+ * sold at.
+ *
+ * Null when the deal has no contents, or when any component no longer
+ * resolves to a menu item: a total that silently skipped one would read as the
+ * real comparison and be low (invariant 2's rule, for prices).
+ */
+export function soldSeparately(deal: MenuItem, menuItems: MenuItem[]): number | null {
+  if (!deal.dealItems?.length) return null;
+  let total = 0;
+  for (const line of deal.dealItems) {
+    const match = resolveDealComponent(line, menuItems);
+    if (!match) return null;
+    total += match.price * line.quantity;
+  }
+  return total;
+}
+
+/**
+ * A list with the item at `from` moved to `to`, everything else in its order.
+ *
+ * The category drag (Phase 4, 4.7) reorders a local draft with this on every
+ * pointer move and commits the result once, on Done, as one undo step. Before,
+ * each pointer move wrote the real order — the till's category tabs shuffled
+ * live under a drag, and one drag was a dozen undo steps. Out-of-range indices
+ * return the list unchanged rather than inventing a position.
+ */
+export function reorder<T>(items: readonly T[], from: number, to: number): T[] {
+  const out = [...items];
+  if (from < 0 || from >= out.length || to < 0 || to >= out.length || from === to) return out;
+  const [moved] = out.splice(from, 1);
+  out.splice(to, 0, moved);
+  return out;
 }

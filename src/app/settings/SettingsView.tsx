@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { createPortal } from 'react-dom';
 import {
-  ArrowUpDown, Check, GripVertical, Layers, Lock, Monitor, Percent, Plus, Printer,
+  ArrowUpDown, Check, GripVertical, Lock, Monitor, Percent, Plus, Printer,
   ShieldCheck, SlidersHorizontal, Trash2, Utensils, UtensilsCrossed, X,
 } from 'lucide-react';
 import { NavActions, NavSlot, NavTab, NavTabs } from '../components/Navigation';
@@ -13,9 +14,9 @@ import { useStickyState } from '../lib/screenState';
 import {
   Button, DANGER, ELEVATION, HINT, IconButton, NumberStepper, Panel, ScreenHeading,
   SegmentedControl, Select, SettingRow, TextInput, Toggle, Tooltip, alpha, useSection, useToast,
-  DURATION, EASE, GLIDE, SUCCESS, capitalizeFirst, useReducedMotion,
+  DURATION, EASE, GLIDE, SUCCESS, capitalizeFirst, measure, pointerPoint, useReducedMotion,
 } from '../ui';
-import { componentsTotal, isDealItem, isSystemCategory } from '../lib/menu';
+import { isDealItem, isSystemCategory, reorder, soldSeparately } from '../lib/menu';
 import { itemsWithoutRecipe, unitCostFor } from '../lib/inventory';
 import { NoRecipeBadge } from '../components/NoRecipeBadge';
 import type { Category, MenuItem, MenuItemStockAssignment, StockItem } from '../types';
@@ -39,7 +40,8 @@ export interface SettingsViewProps {
   onAddCategory: (name: string) => void;
   onUpdateCategory: (id: string, patch: Partial<Category>) => void;
   onDeleteCategory: (id: string) => void;
-  onReorderCategories: (draggedId: string, targetId: string) => void;
+  /** The categories in their new order, once, as one undo step (4.7). */
+  onReorderCategories: (ids: string[]) => void;
   onAddMenuItem: (name: string, price: number, category: string) => void;
   onUpdateMenuItem: (id: string, patch: Partial<MenuItem>) => void;
   onDeleteMenuItem: (id: string) => void;
@@ -135,14 +137,25 @@ function MenuSettings({
   const [itemPrice, setItemPrice] = useState('');
   const [itemCategory, setItemCategory] = useState(categories[0]?.name ?? 'Food');
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const [reordering, setReordering] = useState(false);
+  /**
+   * The category order being dragged, or null when not reordering. Nothing
+   * outside this screen sees it until Done commits it as one undo step (4.7);
+   * Back throws it away.
+   */
+  const [draftOrder, setDraftOrder] = useState<string[] | null>(null);
+  const reordering = draftOrder !== null;
 
   // Back closes whichever form is open before it leaves Settings.
   useBackHandler(addingCategory, 'the new category form', () => setAddingCategory(false));
   useBackHandler(addingItem, 'the new item form', () => setAddingItem(false));
-  useBackHandler(reordering, 'category reordering', () => setReordering(false));
+  useBackHandler(reordering, 'category reordering', () => setDraftOrder(null));
 
   const sorted = [...categories].sort((a, b) => a.order - b.order);
+  const toggleReordering = () => {
+    if (draftOrder === null) { setDraftOrder(sorted.map(c => c.id)); return; }
+    onReorderCategories(draftOrder);
+    setDraftOrder(null);
+  };
 
   /**
    * Items grouped under the category they belong to.
@@ -158,20 +171,26 @@ function MenuSettings({
   }));
   const orphans = menuItems.filter(m => !categories.some(c => c.name === m.category));
 
-  const submitCategory = () => {
+  /**
+   * The page-level forms commit and close on Enter, and commit and stay open on
+   * Shift+Enter (Phase 4, 4.6). Settled against 4.5: a category's own add row
+   * is for adding several, so its Enter opens the next row; these are for
+   * adding one, so theirs closes — with Shift for the time it is not one.
+   */
+  const submitCategory = (keepOpen = false) => {
     if (!categoryName.trim()) return;
     onAddCategory(categoryName.trim());
     setCategoryName('');
-    setAddingCategory(false);
+    if (!keepOpen) setAddingCategory(false);
   };
 
-  const submitItem = () => {
+  const submitItem = (keepOpen = false) => {
     const price = parseFloat(itemPrice);
     if (!itemName.trim() || !Number.isFinite(price) || price <= 0) return;
     onAddMenuItem(itemName.trim(), price, itemCategory);
     setItemName('');
     setItemPrice('');
-    setAddingItem(false);
+    if (!keepOpen) setAddingItem(false);
   };
 
   return (
@@ -185,7 +204,7 @@ function MenuSettings({
             <Button
               variant="secondary"
               icon={<ArrowUpDown size={17} />}
-              onClick={() => setReordering(v => !v)}
+              onClick={toggleReordering}
               active={reordering}
             >
               {reordering ? 'Done' : 'Reorder'}
@@ -204,7 +223,7 @@ function MenuSettings({
       <AnimatePresence initial={false}>
         {addingCategory && (
           <Collapse key="add-category">
-            <Panel title="New category">
+            <Panel title="New category" subtitle="Enter adds it. Shift+Enter adds it and keeps this open.">
               <div className="flex items-end gap-[10px]">
                 <TextInput
                   autoFocus
@@ -212,9 +231,9 @@ function MenuSettings({
                   value={categoryName}
                   placeholder="Sides"
                   onChange={e => setCategoryName(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') submitCategory(); }}
+                  onKeyDown={e => { if (e.key === 'Enter') submitCategory(e.shiftKey); }}
                 />
-                <Button variant="primary" onClick={submitCategory} disabled={!categoryName.trim()}>Add</Button>
+                <Button variant="primary" onClick={() => submitCategory()} disabled={!categoryName.trim()}>Add</Button>
                 <Button variant="ghost" onClick={() => { setAddingCategory(false); setCategoryName(''); }}>Cancel</Button>
               </div>
             </Panel>
@@ -223,23 +242,23 @@ function MenuSettings({
 
         {addingItem && (
           <Collapse key="add-item">
-            <Panel title="New menu item">
+            <Panel title="New menu item" subtitle="Enter adds it. Shift+Enter adds it and keeps this open.">
               <div className="flex items-end gap-[10px] flex-wrap">
                 <div className="flex-1 min-w-[180px]">
                   <TextInput autoFocus label="Name" value={itemName} placeholder="Cheeseburger"
                     onChange={e => setItemName(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') submitItem(); }} />
+                    onKeyDown={e => { if (e.key === 'Enter') submitItem(e.shiftKey); }} />
                 </div>
                 <div className="w-[150px]">
                   <TextInput label="Price" inputMode="numeric" capitalize={false} value={itemPrice} placeholder="500"
                     onChange={e => setItemPrice(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') submitItem(); }} />
+                    onKeyDown={e => { if (e.key === 'Enter') submitItem(e.shiftKey); }} />
                 </div>
                 <div className="w-[190px]">
                   <Select label="Category" value={itemCategory} onChange={value => setItemCategory(value)}
                     options={categories.map(c => ({ value: c.name, label: c.name }))} />
                 </div>
-                <Button variant="primary" onClick={submitItem}
+                <Button variant="primary" onClick={() => submitItem()}
                   disabled={!itemName.trim() || !(parseFloat(itemPrice) > 0)}>Add item</Button>
                 <Button variant="ghost" onClick={() => setAddingItem(false)}>Cancel</Button>
               </div>
@@ -249,8 +268,11 @@ function MenuSettings({
 
         {reordering && (
           <Collapse key="reorder">
-            <Panel title="Category order" subtitle="Drag a category to move it. The others step aside as it passes.">
-              <CategoryReorderList categories={sorted} onReorder={onReorderCategories} />
+            <Panel
+              title="Category order"
+              subtitle="Drag a category to move it. Nothing changes on the till until you press Done — and then it is one undo."
+            >
+              <CategoryReorderList categories={sorted} order={draftOrder ?? []} onChange={setDraftOrder} />
             </Panel>
           </Collapse>
         )}
@@ -282,7 +304,7 @@ function MenuSettings({
             onDeleteCategory={onDeleteCategory}
             onUpdateMenuItem={onUpdateMenuItem}
             onDeleteMenuItem={onDeleteMenuItem}
-            onAddItem={() => { setItemCategory(category.name); setAddingItem(true); }}
+            onAddItem={(name, price) => onAddMenuItem(name, price, category.name)}
             canDeleteCategory={categories.length > 1 && !isSystemCategory(category)}
           />
         ))}
@@ -351,11 +373,38 @@ function CategoryPanel({
   onDeleteCategory: (id: string) => void;
   onUpdateMenuItem: (id: string, patch: Partial<MenuItem>) => void;
   onDeleteMenuItem: (id: string) => void;
-  onAddItem: () => void;
+  onAddItem: (name: string, price: number) => void;
   canDeleteCategory: boolean;
 }) {
   const theme = useSection();
   const system = isSystemCategory(category);
+  /**
+   * The category's own add row (Phase 4, 4.5). The `+` used to open the
+   * page-level form with no transition, so it read as a dead button; now a row
+   * opens here, animated, focused and lit, and the `+` turns into the `×` that
+   * closes it. Enter adds the item and leaves an empty row ready for the next:
+   * six items should not take six presses of `+`.
+   */
+  const [adding, setAdding] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newPrice, setNewPrice] = useState('');
+  const nameRef = useRef<HTMLInputElement | null>(null);
+  const priceRef = useRef<HTMLInputElement | null>(null);
+  useBackHandler(adding, `adding to ${category.name}`, () => setAdding(false));
+  const closeAdd = () => { setAdding(false); setNewName(''); setNewPrice(''); };
+  const commitAdd = () => {
+    const price = parseFloat(newPrice);
+    if (!newName.trim()) { nameRef.current?.focus(); return; }
+    if (!Number.isFinite(price) || price <= 0) { priceRef.current?.focus(); return; }
+    onAddItem(capitalizeFirst(newName.trim()), price);
+    setNewName('');
+    setNewPrice('');
+    nameRef.current?.focus();
+  };
+  const addKeys = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') { e.stopPropagation(); closeAdd(); }
+    if (e.key === 'Enter') { e.preventDefault(); commitAdd(); }
+  };
 
   return (
     <Panel padded={false} className="p-[16px]">
@@ -380,8 +429,12 @@ function CategoryPanel({
           </Tooltip>
         )}
         <IconButton
-          variant="quiet" size="sm" onClick={onAddItem}
-          aria-label={`Add an item to ${category.name}`} icon={<Plus size={18} />}
+          variant="quiet" size="sm"
+          onClick={() => (adding ? closeAdd() : setAdding(true))}
+          active={adding}
+          aria-label={adding ? `Stop adding to ${category.name}` : `Add an item to ${category.name}`}
+          data-category-add={category.id}
+          icon={adding ? <X size={18} /> : <Plus size={18} />}
         />
         {!system && (
           <IconButton
@@ -393,6 +446,44 @@ function CategoryPanel({
           />
         )}
       </div>
+
+      <AnimatePresence initial={false}>
+        {adding && (
+          <Collapse key="add-row">
+            <div
+              className="flex items-center gap-[8px] rounded-[12px] p-[8px] mb-[10px]"
+              style={{ border: `1.5px solid ${theme.color}`, background: theme.soft, boxShadow: `0 0 0 3px ${theme.soft}` }}
+              data-category-add-row={category.id}
+            >
+              <input
+                ref={nameRef}
+                autoFocus
+                value={newName}
+                onChange={e => setNewName(capitalizeFirst(e.target.value))}
+                onKeyDown={addKeys}
+                placeholder={`New in ${category.name}`}
+                aria-label={`Name of the new item in ${category.name}`}
+                className="flex-1 min-w-0 bg-[var(--app-bg-darker)] text-[var(--app-text)] text-[16px] font-semibold px-[10px] h-[40px] rounded-[9px] focus:outline-none"
+              />
+              <span className="text-[var(--app-text-muted)] text-[13px] font-semibold">Rs</span>
+              <input
+                ref={priceRef}
+                inputMode="decimal"
+                value={newPrice}
+                onChange={e => setNewPrice(e.target.value.replace(/[^\d.]/g, ''))}
+                onKeyDown={addKeys}
+                placeholder="500"
+                aria-label="Price"
+                className="w-[86px] bg-[var(--app-bg-darker)] text-[var(--app-text)] text-[15px] font-bold text-right px-[10px] h-[40px] rounded-[9px] focus:outline-none"
+              />
+              <Button variant="primary" size="sm" onClick={commitAdd}
+                disabled={!newName.trim() || !(parseFloat(newPrice) > 0)}>
+                Add
+              </Button>
+            </div>
+          </Collapse>
+        )}
+      </AnimatePresence>
 
       {items.length === 0 ? (
         <p className="text-[var(--app-text-muted)] text-[13px] py-[10px]">
@@ -423,84 +514,113 @@ function CategoryPanel({
 }
 
 /**
- * Dragging a category to a new position.
+ * Dragging a category to a new position (Phase 4, 4.7).
  *
- * The old version tracked the pointer with `elementFromPoint` and only committed
- * on release, so nothing moved until you let go and there was no way to see
- * where the thing would land. Here the list reorders live as the dragged row
- * passes each neighbour, and every other row animates into its new place — so
- * the destination is not something to be indicated, it is simply where the row
- * already is.
+ * Two things were wrong with the version before. It wrote the real order on
+ * every pointer move, so the till's tabs shuffled live under the finger and one
+ * drag was a dozen undo steps; now it reorders `order`, a draft its parent
+ * holds, and the parent commits it once, on **Done**, as one step. And the
+ * dragged row stayed in the flow at 1.02×, so nothing lifted and the gap it
+ * would land in never opened; now a **floating copy** follows the pointer —
+ * lifted, slightly turned, a little see-through — while its place in the list
+ * is a **dashed outline** that moves to wherever it would drop, the other rows
+ * gliding aside to open that gap. On release the copy settles into the
+ * outline with `GLIDE`. With reduced motion the copy neither turns nor scales,
+ * and nothing glides.
  */
 function CategoryReorderList({
-  categories, onReorder,
+  categories, order, onChange,
 }: {
   categories: Category[];
-  onReorder: (draggedId: string, targetId: string) => void;
+  /** The draft order, by id. */
+  order: string[];
+  onChange: (order: string[]) => void;
 }) {
   const theme = useSection();
-  const [dragging, setDragging] = useState<string | null>(null);
+  const reduced = useReducedMotion();
   const rowsRef = useRef<Map<string, HTMLElement>>(new Map());
+  const orderRef = useRef(order);
+  orderRef.current = order;
+  /** The lifted copy: which row, where it is, and where it is settling to. */
+  const [lifted, setLifted] = useState<{
+    id: string; x: number; y: number; width: number; height: number;
+    settling?: { x: number; y: number };
+  } | null>(null);
+  const byId = new Map(categories.map(c => [c.id, c]));
 
-  /** Which row the pointer is currently over, by its live on-screen position. */
-  const rowAt = (clientY: number): string | null => {
-    for (const [id, el] of rowsRef.current) {
-      const rect = el.getBoundingClientRect();
-      if (clientY >= rect.top && clientY <= rect.bottom) return id;
+  /**
+   * Where the pointer would drop the row: past how many of the *other* rows'
+   * middles it is. That is the index `reorder` inserts at once the row is
+   * taken out, so it needs no correction for the row's own outline.
+   */
+  const indexAt = (y: number, draggedId: string): number => {
+    let to = 0;
+    for (const other of orderRef.current) {
+      if (other === draggedId) continue;
+      const rect = measure(rowsRef.current.get(other));
+      if (rect && y > rect.top + rect.height / 2) to += 1;
     }
-    return null;
+    return to;
   };
 
   const startDrag = (e: React.PointerEvent, id: string) => {
     e.preventDefault();
-    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-    setDragging(id);
+    const rect = measure(rowsRef.current.get(id));
+    if (!rect) return;
+    const start = pointerPoint(e);
+    const grab = { dx: start.x - rect.left, dy: start.y - rect.top };
+    setLifted({ id, x: rect.left, y: rect.top, width: rect.width, height: rect.height });
 
     const onMove = (me: PointerEvent) => {
-      const over = rowAt(me.clientY);
-      // Reordering as it passes is what makes the destination visible. The
-      // list is the preview.
-      if (over && over !== id) onReorder(id, over);
+      const p = pointerPoint(me);
+      setLifted(l => (l ? { ...l, x: p.x - grab.dx, y: p.y - grab.dy } : l));
+      const ids = orderRef.current;
+      const from = ids.indexOf(id);
+      const to = Math.max(0, Math.min(ids.length - 1, indexAt(p.y, id)));
+      if (from !== -1 && to !== from) onChange(reorder(ids, from, to));
     };
     const stop = () => {
-      setDragging(null);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', stop);
       window.removeEventListener('pointercancel', stop);
+      // Settle into the outline, wherever the list has put it.
+      const home = measure(rowsRef.current.get(id));
+      if (!home || reduced) { setLifted(null); return; }
+      setLifted(l => (l ? { ...l, settling: { x: home.left, y: home.top } } : l));
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', stop);
     window.addEventListener('pointercancel', stop);
   };
 
+  const liftedCategory = lifted ? byId.get(lifted.id) : undefined;
+
   return (
-    <div className="flex flex-col gap-[6px]">
-      {categories.map(category => {
-        const isDragging = dragging === category.id;
+    <div className="flex flex-col gap-[6px]" data-category-reorder>
+      {order.map(id => {
+        const category = byId.get(id);
+        if (!category) return null;
+        const isOrigin = lifted?.id === id;
         return (
           <motion.div
-            key={category.id}
+            key={id}
             layout
-            layoutId={`cat-${category.id}`}
-            transition={GLIDE}
+            transition={reduced ? { duration: 0 } : GLIDE}
             ref={el => {
-              if (el) rowsRef.current.set(category.id, el);
-              else rowsRef.current.delete(category.id);
+              if (el) rowsRef.current.set(id, el);
+              else rowsRef.current.delete(id);
             }}
-            data-cat-id={category.id}
+            data-cat-id={id}
             className="flex items-center gap-[10px] rounded-[11px] px-[10px] h-[52px] select-none"
-            animate={{
-              scale: isDragging ? 1.02 : 1,
-              zIndex: isDragging ? 2 : 1,
-            }}
             style={{
-              background: isDragging ? theme.soft : 'var(--app-surface)',
-              border: `1px solid ${isDragging ? theme.color : 'transparent'}`,
-              boxShadow: isDragging ? ELEVATION.mid : 'none',
-              position: 'relative',
+              // Where it came from, and where it will land: a dashed outline at
+              // low opacity, never a hole.
+              background: isOrigin ? 'transparent' : 'var(--app-surface)',
+              border: isOrigin ? `1.5px dashed ${theme.color}` : '1px solid transparent',
+              opacity: isOrigin ? 0.45 : 1,
               touchAction: 'none',
             }}
-            onPointerDown={e => startDrag(e, category.id)}
+            onPointerDown={e => startDrag(e, id)}
           >
             <GripVertical size={20} className="text-[var(--app-text-muted)] shrink-0 cursor-grab active:cursor-grabbing" />
             <span className="text-[var(--app-text)] text-[16px] font-semibold truncate">{category.name}</span>
@@ -510,6 +630,40 @@ function CategoryReorderList({
           </motion.div>
         );
       })}
+
+      {/* Portalled: a transformed ancestor (the section's entry animation, a
+          panel's layout glide) would make "fixed" relative to it instead of
+          the screen. The zoom is on <html>, so the body is still in it. */}
+      {lifted && liftedCategory && typeof document !== 'undefined' && createPortal(
+        <motion.div
+          aria-hidden
+          className="flex items-center gap-[10px] rounded-[11px] px-[10px] select-none pointer-events-none"
+          initial={false}
+          animate={{
+            left: lifted.settling?.x ?? lifted.x,
+            top: lifted.settling?.y ?? lifted.y,
+            scale: lifted.settling || reduced ? 1 : 1.04,
+            rotate: lifted.settling || reduced ? 0 : -1.5,
+          }}
+          transition={lifted.settling ? GLIDE : { duration: 0 }}
+          onAnimationComplete={() => { if (lifted.settling) setLifted(null); }}
+          style={{
+            position: 'fixed',
+            width: lifted.width,
+            height: lifted.height,
+            zIndex: 60,
+            opacity: 0.92,
+            background: theme.soft,
+            border: `1px solid ${theme.color}`,
+            boxShadow: ELEVATION.high,
+          }}
+          data-category-proxy
+        >
+          <GripVertical size={20} className="text-[var(--app-text-muted)] shrink-0" />
+          <span className="text-[var(--app-text)] text-[16px] font-semibold truncate">{liftedCategory.name}</span>
+        </motion.div>,
+        document.body,
+      )}
     </div>
   );
 }
@@ -533,7 +687,6 @@ function MenuItemRow({
   showCategory?: boolean;
 }) {
   const theme = useSection();
-  const [openDeal, setOpenDeal] = useState(false);
   const isDeal = isDealItem(item, categories);
   const components = menuItems.filter(mi => mi.id !== item.id && !mi.dealItems?.length);
   // What an add-on can be offered on: anything that is neither a deal nor an
@@ -544,7 +697,7 @@ function MenuItemRow({
     const next = offeredOn.includes(id) ? offeredOn.filter(x => x !== id) : [...offeredOn, id];
     onUpdate({ addOn: next.length > 0 ? { for: next } : {} });
   };
-  const suggested = componentsTotal(item, menuItems);
+  const separately = isDeal ? soldSeparately(item, menuItems) : null;
   const noRecipe = itemsWithoutRecipe([item], stockAssignments).length > 0;
 
   return (
@@ -578,6 +731,13 @@ function MenuItemRow({
             aria-label={`Price of ${item.name}`}
           />
         </span>
+        {/* The comparison a deal is for, as text. It used to be a button that
+            wrote this sum into the price (Phase 4, 4.3). */}
+        {separately !== null && (
+          <span className="text-[var(--app-text-muted)] text-[12.5px] shrink-0 tabular-nums" data-sold-separately={item.id}>
+            Sold separately: Rs {Math.round(separately).toLocaleString('en-US')}
+          </span>
+        )}
 
         <Tooltip label={HINT.showInOrderMode}>
           <Toggle
@@ -656,20 +816,6 @@ function MenuItemRow({
           </Tooltip>
         )}
 
-        {isDeal && (
-          <Button
-            variant="quiet"
-            size="sm"
-            active={openDeal}
-            icon={<Layers size={15} />}
-            onClick={() => setOpenDeal(v => !v)}
-            data-deal-toggle={item.id}
-          >
-            {item.dealItems?.length
-              ? `${item.dealItems.length} item${item.dealItems.length === 1 ? '' : 's'} inside`
-              : 'Set what is inside'}
-          </Button>
-        )}
       </div>
 
       {item.addOn && !isDeal && (
@@ -701,25 +847,15 @@ function MenuItemRow({
         </div>
       )}
 
-      <AnimatePresence initial={false}>
-        {isDeal && openDeal && (
-          <Collapse key="deal">
-            <div className="pt-[11px] border-t" style={{ borderColor: theme.line }}>
+      {/* A deal's contents are the deal (Phase 4, 4.2): shown, not behind a
+          toggle. Hidden, finding the deal you meant meant opening each one. */}
+      {isDeal && (
+            <div className="pt-[11px] border-t" style={{ borderColor: theme.line }} data-deal-contents={item.id}>
               <div className="flex items-center justify-between mb-[10px] gap-[8px] flex-wrap">
                 <span className="text-[var(--app-text-muted)] text-[11px] font-bold uppercase tracking-[0.7px]">
                   What is in this deal
                 </span>
                 <span className="flex items-center gap-[6px]">
-                  {suggested > 0 && (
-                    <Button
-                      variant="quiet"
-                      size="sm"
-                      onClick={() => onUpdate({ price: suggested })}
-                      data-use-components-total
-                    >
-                      Components total Rs {suggested.toFixed(0)} — use it
-                    </Button>
-                  )}
                   <Button
                     variant="secondary"
                     size="sm"
@@ -747,7 +883,6 @@ function MenuItemRow({
                           dealItems: item.dealItems!.map((d, i) => (i === index ? { ...d, quantity } : d)),
                         })}
                       />
-                      <span className="text-[var(--app-text-muted)] text-[14px]">×</span>
                       <div className="flex-1 min-w-0">
                         <Select
                           value={line.name}
@@ -774,9 +909,7 @@ function MenuItemRow({
                 </div>
               )}
             </div>
-          </Collapse>
-        )}
-      </AnimatePresence>
+      )}
     </motion.div>
   );
 }

@@ -169,15 +169,25 @@ export function useMenu(core: StateCore, initial: MenuInitialState) {
     await saveImmediate({ menuItems: updatedMenuItems, categories: remainingCategories });
   }, [snapshot, saveImmediate, history, toast, categories, selectedCategory]);
 
-  const reorderCategory = useCallback((draggedId: string, targetId: string) => {
+  /**
+   * Puts the categories in the given order, as **one** undo step (Phase 4,
+   * 4.7). Settings calls it once, when Done ends a reordering, with the order
+   * the drag left behind. It replaced `reorderCategory(dragged, target)`,
+   * which the drag called on every pointer move: the real order changed live
+   * under the finger, and undoing one drag took a dozen presses.
+   *
+   * Ids it does not know are ignored, and categories it was not given keep
+   * their place after the rest — a category added on another till mid-drag is
+   * not dropped.
+   */
+  const setCategoryOrder = useCallback((ids: string[]) => {
     const before = snapshot.current.categories;
     const sorted = [...before].sort((a, b) => a.order - b.order);
-    const idx = sorted.findIndex(c => c.id === draggedId);
-    const targetIdx = sorted.findIndex(c => c.id === targetId);
-    if (idx === -1 || targetIdx === -1) return;
-    const [removed] = sorted.splice(idx, 1);
-    sorted.splice(targetIdx, 0, removed);
-    const next = sorted.map((c, i) => ({ ...c, order: i }));
+    const known = ids.filter(id => sorted.some(c => c.id === id));
+    const rest = sorted.filter(c => !known.includes(c.id)).map(c => c.id);
+    const order = [...known, ...rest];
+    if (order.every((id, i) => sorted[i]?.id === id)) return;
+    const next = order.map((id, i) => ({ ...sorted.find(c => c.id === id)!, order: i }));
     setCategories(next);
     history.record(restoreAction('Reordered the categories', 'menu', before, next, setCategories));
   }, [snapshot, history]);
@@ -260,7 +270,7 @@ export function useMenu(core: StateCore, initial: MenuInitialState) {
       addCategory,
       updateCategory,
       deleteCategory,
-      reorderCategory,
+      setCategoryOrder,
       saveAssignments,
       addAssignment,
       removeAssignment,

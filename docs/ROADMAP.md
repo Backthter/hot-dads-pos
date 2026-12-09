@@ -1,10 +1,10 @@
 # Where this is
 
-**Now:** Phase 4 — Menu settings repair, in `plan/V1-REMAINING-PROMPT.md`. Phase 3 is complete (`phases/PHASE-3-GRILL-PATTIES.md`)
+**Now:** Phase 5 — Five menus to four, in `plan/V1-REMAINING-PROMPT.md`. Phase 4 is complete (`phases/PHASE-4-MENU-SETTINGS.md`)
 **Default branch:** `master`
-**Checks:** 743 in `metrics.check.ts`, all passing — Phase 3 added 29. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
+**Checks:** 754 in `metrics.check.ts`, all passing — Phase 4 added 11. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
 writes a `package-lock.json` and flattens the layout.
-**Next ADR:** 040 — `02-DECISIONS.md` ends at ADR-039 (the grill counts patties, Phase 3)
+**Next ADR:** 041 — `02-DECISIONS.md` ends at ADR-040 (a category reorder is one undo step, Phase 4)
 
 This page is an index of plans, not a plan. One line per phase. If it takes ten
 minutes to read, it has stopped doing its job.
@@ -33,6 +33,7 @@ Updated by every phase, as part of that phase's work.
 | *(between)* | A session left running is read as ended 30 minutes after its last order, for statistics only (owner's direction) | 037 |
 | **2** | One quantity field everywhere — `1.5kg`, `2 L`, a bare number — with the family chosen once; portions as a lens (*4.2 kg — about 32 patties*), recipes keep their grams; the no-recipe `!` in Settings and Order Mode and a count on the home tile; Use up stops at the shelf | 038 |
 | **3** | The grill counts patties, not tickets — a ticket's load from the tally, capacity as patties that fit; a ticket that does not fit whole puts on what fits and shows *2/3 on*; the target says why instead of greying out | 039 |
+| **4** | Deals show their contents inline and *Sold separately* as text, never written into the price; a category's `+` opens an add row there; Enter closes a form, Shift+Enter keeps it; the category drag is a draft with a lifted copy, committed on Done as one undo | 040 |
 
 ## Next
 
@@ -40,7 +41,6 @@ Updated by every phase, as part of that phase's work.
 
 | | | |
 |---|---|---|
-| **4** | Menu settings repair | deals inline; obvious add; deferred category reorder with a lifted drag |
 | **5** | Five menus to four | Orders absorbs All Orders; the navbar rebuild |
 | **6** | The Excel export | a sales report with chronological sheets, real formulas, and the revenue lock applied |
 | **7** | Visual direction | blacker blacks; bloom under interactive controls; lift on hover |

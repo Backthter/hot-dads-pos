@@ -49,7 +49,7 @@ import {
   stockUsageForCart, sumTallies, ticketTally,
   voidInLists, withLineAdded, withLineRemoved,
 } from './src/app/lib/orders';
-import { isDealItem } from './src/app/lib/menu';
+import { isDealItem, reorder, soldSeparately } from './src/app/lib/menu';
 import { formatTicket } from './src/print/printTicket';
 import { pickerOrder } from './src/app/inventory/StockPicker';
 import { recipeOrder } from './src/app/inventory/AssignScreen';
@@ -3084,6 +3084,37 @@ console.log('\nIdle cutoff');
   check('put: Fries onto a full grill', grillPut(fries, [meal, classic, partial], demoMenu, 8), { grillLoaded: undefined, put: 0 });
   // Everything fits → absent, never the full count written down.
   check('put: fits whole → absent, not 4', grillPut(twoDeluxe, [classic], demoMenu, 8), { grillLoaded: undefined, put: 4 });
+}
+
+/* ------------------------------------------ Phase 4: sold separately (4.3) */
+{
+  console.log('\nPhase 4 — soldSeparately, shown, never written');
+  const deal = demoMenu.find(m => m.id === 'm-meal')!;
+  // Meal Deal = 2 Beef Deluxe at Rs 750 + 2 Coke at Rs 120 = 1,500 + 240 = 1,740.
+  check('sold separately: Meal Deal → 1,740', soldSeparately(deal, demoMenu), 1740);
+  // The wrong answer is the old button's: the deal's price becoming 1,740.
+  check('  the deal is still Rs 1,200', deal.price, 1200);
+  check('sold separately: not a deal → null', soldSeparately(demoMenu.find(m => m.id === 'm-classic')!, demoMenu), null);
+  // A component that no longer resolves makes the figure unknown, not low:
+  // skipping it would say 1,500 for a deal whose Coke was deleted.
+  const broken = { ...deal, dealItems: [deal.dealItems![0], { name: 'Old Coke', quantity: 2 }] };
+  check('sold separately: an unresolved component → null', soldSeparately(broken, demoMenu), null);
+  check('  wrong answer (1,500, skipping it) is not it', soldSeparately(broken, demoMenu) === 1500, false);
+}
+
+/* ------------------------------------------- Phase 4: reorder (4.7) */
+{
+  console.log('\nPhase 4 — reorder, a draft for the category drag');
+  const ids = ['food', 'drinks', 'deals', 'sides'];
+  // Move 'food' (0) to 2: take it out → drinks, deals, sides; insert at 2.
+  check('reorder: 0 → 2', reorder(ids, 0, 2), ['drinks', 'deals', 'food', 'sides']);
+  // Move 'sides' (3) to 0.
+  check('reorder: 3 → 0', reorder(ids, 3, 0), ['sides', 'food', 'drinks', 'deals']);
+  check('reorder: same place → unchanged', reorder(ids, 1, 1), ids);
+  check('reorder: out of range → unchanged', reorder(ids, 5, 0), ids);
+  check('  the input is not mutated', ids, ['food', 'drinks', 'deals', 'sides']);
+  // The wrong answer is a swap: 0 → 2 swapping would give deals, drinks, food.
+  check('  wrong answer (a swap) is not it', JSON.stringify(reorder(ids, 0, 2)) === JSON.stringify(['deals', 'drinks', 'food', 'sides']), false);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
