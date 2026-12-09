@@ -51,6 +51,7 @@ export interface SettingsViewProps {
 
   grillCapacity: string;
   onGrillCapacity: (value: string) => void;
+  /** Patties on the grill right now. */
   grillOnBoard: number;
   tapToExpandParked: boolean;
   onTapToExpandParked: (value: boolean) => void;
@@ -855,13 +856,13 @@ function OrderSettings({
       />
 
       <SettingRow
-        title="Grill capacity"
+        title="Grill capacity, in patties"
         description={HINT.grillCapacity}
         control={<NumberStepper value={capacity} min={1} max={99} onChange={v => onGrillCapacity(String(v))} />}
         footer={grillOnBoard > capacity ? (
           <p className="text-[13px] mt-[14px] pt-[14px] border-t border-[var(--app-border)]" style={{ color: '#F79634' }}>
-            There are {grillOnBoard} tickets on the grill right now, which is over this limit. Nothing has
-            been moved — the Grill action simply stays unavailable until it drops back.
+            There are {grillOnBoard} patties on the grill right now, which is over this limit. Nothing has
+            been moved — nothing more goes on until it drops back.
           </p>
         ) : undefined}
       />

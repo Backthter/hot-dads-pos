@@ -11,7 +11,7 @@ import {
   SectionTheme, Tooltip, alpha, capitalizeFirst, useReducedMotion,
 } from '../ui';
 import { withDisplayNumbers } from '../lib/sessions';
-import { addOnsFor, describeTally, groupLines, lineKey, ticketTally } from '../lib/orders';
+import { addOnsFor, describeTally, grillUsed, groupLines, lineKey, ticketTally } from '../lib/orders';
 import { isDealItem } from '../lib/menu';
 import { itemsWithoutRecipe } from '../lib/inventory';
 import { NoRecipeBadge } from '../components/NoRecipeBadge';
@@ -33,7 +33,8 @@ export interface OrderModeScreenProps {
   lowStockItems: StockItem[];
   /** The session taking orders, for ticket numbering. */
   liveSessionId: string | null;
-  grillCapacity: number;
+  /** Patties that fit on the grill (Phase 3, D2). */
+  grillPatties: number;
   activeTaxRate: number;
   tapToExpandParked: boolean;
   discountRequiresPin: boolean;
@@ -47,7 +48,7 @@ export interface OrderModeScreenProps {
 }
 
 export function OrderModeScreen({
-  orders, menu, lowStockItems, liveSessionId, grillCapacity, activeTaxRate,
+  orders, menu, lowStockItems, liveSessionId, grillPatties, activeTaxRate,
   tapToExpandParked, discountRequiresPin, onLogOversell, onOtherBoard, onOpenInventory,
   onVoidOrder, onOpenRecipe,
 }: OrderModeScreenProps) {
@@ -88,7 +89,10 @@ export function OrderModeScreen({
     [liveSessionId],
   );
 
-  const grillIsFull = orders.state.grill.length >= grillCapacity;
+  const grillRoom = useMemo(
+    () => ({ used: grillUsed(orders.state.grill, menu.state.menuItems), capacity: grillPatties }),
+    [orders.state.grill, menu.state.menuItems, grillPatties],
+  );
   const sortedCategories = [...menu.state.categories].sort((a, b) => a.order - b.order);
   // Add-ons are never on the grid (D7): they are chosen from the line they go
   // on, so a cheese tapped from the grid could not say which burger it is for.
@@ -123,11 +127,11 @@ export function OrderModeScreen({
             onScroll={e => handleBoardScroll(e.currentTarget)}
           >
             <div className="p-[20px] flex flex-col gap-[12px]">
-              <Section title="ON THE GRILL" status="grill" orders={numbered(orders.state.grill)} capacity={grillCapacity} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={false} menuItems={menu.state.menuItems}
+              <Section title="ON THE GRILL" status="grill" orders={numbered(orders.state.grill)} editingOrderIds={orders.state.editingOrderIds} grillRoom={grillRoom} onEditOrder={orders.actions.startEditingOrder} showDelete={false} menuItems={menu.state.menuItems}
                 sticky minimized={grillMinimized} sectionRef={grillSectionRef}
                 onExpand={() => boardScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })} />
-              <Section title="PREPARING" status="preparing" orders={numbered(orders.state.preparing)} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={false} menuItems={menu.state.menuItems} />
-              <Section title="READY" status="ready" orders={numbered(orders.state.ready)} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={false} menuItems={menu.state.menuItems} />
+              <Section title="PREPARING" status="preparing" orders={numbered(orders.state.preparing)} editingOrderIds={orders.state.editingOrderIds} grillRoom={grillRoom} onEditOrder={orders.actions.startEditingOrder} showDelete={false} menuItems={menu.state.menuItems} />
+              <Section title="READY" status="ready" orders={numbered(orders.state.ready)} editingOrderIds={orders.state.editingOrderIds} grillRoom={grillRoom} onEditOrder={orders.actions.startEditingOrder} showDelete={false} menuItems={menu.state.menuItems} />
             </div>
           </div>
         </div>

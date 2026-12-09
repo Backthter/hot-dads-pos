@@ -404,6 +404,15 @@ export function grillLoad(order: Pick<Order, 'items'>, menu: MenuItem[]): number
 }
 
 /**
+ * Patties on the grill right now, across every ticket in the grill section.
+ * Voided tickets are not on the board and are not counted.
+ */
+export function grillUsed(orders: Pick<Order, 'items' | 'status' | 'voidedAt'>[], menu: MenuItem[]): number {
+  return orders.reduce(
+    (n, o) => (o.status === 'grill' && !o.voidedAt ? n + grillLoad(o, menu) : n), 0);
+}
+
+/**
  * How many more of a ticket's patties can go on the grill now.
  *
  * `load` is the ticket's patties, `loaded` how many of them are already on,

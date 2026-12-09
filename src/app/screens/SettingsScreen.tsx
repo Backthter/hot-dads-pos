@@ -48,8 +48,8 @@ export function SettingsScreen({
       stockAssignments={menu.state.stockAssignments}
       stockItems={stock.state.stockItems}
       onAssignStock={onAssignStock}
-      grillCapacity={settings.state.grillCapacityInput}
-      onGrillCapacity={value => settings.actions.recordSetting('Changed the grill capacity', settings.state.grillCapacityInput, value, settings.actions.setGrillCapacityInput)}
+      grillCapacity={settings.state.grillPattiesInput}
+      onGrillCapacity={value => settings.actions.recordSetting('Changed the grill capacity', settings.state.grillPattiesInput, value, settings.actions.setGrillPattiesInput)}
       grillOnBoard={grillOnBoard}
       tapToExpandParked={settings.state.tapToExpandParked}
       onTapToExpandParked={value => settings.actions.recordSetting('Changed how parked orders open', settings.state.tapToExpandParked, value, settings.actions.setTapToExpandParked)}

@@ -7,6 +7,9 @@ import {
   computeTotals,
   formatOrderNumber,
   newOrderId,
+  grillLoad,
+  grillOffer,
+  grillUsed,
   liveOrderCount,
   lineKey,
   voidInLists,
@@ -53,7 +56,8 @@ export interface OrdersDeps {
 
   /** Settings. */
   activeTaxRate: number;
-  grillCapacityRef: MutableRefObject<number>;
+  /** Patties that fit on the grill (Phase 3, D2). */
+  grillPattiesRef: MutableRefObject<number>;
   revenuePin: string;
   printOrderIfNeeded: (order: Order) => Promise<void>;
   printEditedOrder: (order: Order) => Promise<void>;
@@ -76,7 +80,7 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
     applyStockChanges, deductStockForCart, returnStockForCart,
     logOversell, claimPendingOversells,
     claimTicket, sessionsRef,
-    activeTaxRate, grillCapacityRef, revenuePin,
+    activeTaxRate, grillPattiesRef, revenuePin,
     printOrderIfNeeded, printEditedOrder,
     explainNotUndoable, currentView, navigateTo,
   } = deps;
@@ -634,10 +638,19 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
   ) => {
     // Frozen while being edited — the edit session owns it until commit or cancel.
     if (parkedSessions.some(s => s.editingOrderId === orderId)) return;
-    // The grill has a fixed number of slots.
-    if (status === 'grill' && !orders.some(o => o.id === orderId && o.status === 'grill')
-        && orders.filter(o => o.status === 'grill').length >= grillCapacityRef.current) {
-      return;
+    // The grill holds a number of patties, not of tickets (Phase 3, D1). A
+    // ticket goes on only if everything it needs fits; one with no burgers
+    // always fits. The same `grillOffer` decides what the ticket menu's Grill
+    // target says, so the target and the move cannot disagree.
+    const target = orders.find(o => o.id === orderId);
+    if (status === 'grill' && target && target.status !== 'grill') {
+      const offer = grillOffer({
+        load: grillLoad(target, menuItems),
+        loaded: 0,
+        used: grillUsed(orders, menuItems),
+        capacity: grillPattiesRef.current,
+      });
+      if (offer.kind !== 'all') return;
     }
     let movedOrder: Order | undefined;
     const now = Date.now();
@@ -672,7 +685,7 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
     if (movedOrder) {
       printOrderIfNeeded(movedOrder);
     }
-  }, [parkedSessions, orders, grillCapacityRef, updateOrders, printOrderIfNeeded]);
+  }, [parkedSessions, orders, grillPattiesRef, menuItems, updateOrders, printOrderIfNeeded]);
 
   /**
    * Pulls an order back into the ordering area as an edit session. The order

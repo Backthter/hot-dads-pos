@@ -4,7 +4,9 @@ import { BellRing, CheckCircle2, Flame, Inbox } from 'lucide-react';
 import { Ticket } from './Ticket';
 import { type TicketAction } from './TicketActionMenu';
 import { DANGER, HINT, Tooltip, alpha } from '../ui';
-import { cachedTicketTally, describeTally, sumTallies } from '../lib/orders';
+import {
+  cachedTicketTally, describeGrillOffer, describeTally, grillLoad, grillOffer, sumTallies,
+} from '../lib/orders';
 import type { MenuItem, Order, OrderStatus } from '../types';
 
 /**
@@ -52,7 +54,7 @@ const SECTION_CONFIG: Record<string, {
 };
 
 export function Section({
-  title, status, orders, editingOrderIds, capacity, grillIsFull, onEditOrder,
+  title, status, orders, editingOrderIds, grillRoom, onEditOrder,
   showDelete = true, pendingDeleteId, onDelete, showTimestamp = false,
   sticky = false, minimized = false, onExpand, sectionRef, note, menuItems,
 }: {
@@ -67,9 +69,12 @@ export function Section({
   status: OrderStatus;
   orders: Order[];
   editingOrderIds?: Set<string>;
-  /** Shown as "03/08" in the header. Only the grill has one. */
-  capacity?: number;
-  grillIsFull?: boolean;
+  /**
+   * Patties on the grill and patties that fit (Phase 3). Every section takes
+   * it, because every ticket's menu has a Grill target that has to say whether
+   * the ticket fits; the grill section also shows it in its header.
+   */
+  grillRoom?: { used: number; capacity: number };
   onEditOrder?: (orderId: string) => void;
   showDelete?: boolean;
   pendingDeleteId?: string | null;
@@ -83,11 +88,31 @@ export function Section({
   sectionRef?: React.MutableRefObject<HTMLDivElement | null>;
 }) {
   const cfg = SECTION_CONFIG[status] ?? SECTION_CONFIG.preparing;
-  // Nothing is greyed out for being redundant any more — that slot offers
-  // "Preparing" instead. Only a full grill actually blocks an action.
-  const disabledActions = grillIsFull && status !== 'grill' ? ['grill' as TicketAction] : undefined;
-  const atCapacity = capacity !== undefined && orders.length >= capacity;
   const collapsed = sticky && minimized;
+  const isGrill = status === 'grill';
+  const atCapacity = isGrill && grillRoom !== undefined && grillRoom.used >= grillRoom.capacity;
+
+  /**
+   * What each ticket's Grill target can do, in patties (Phase 3, D4). The
+   * grill section's own tickets have no Grill target — that slot offers
+   * Preparing — so they are skipped. Without a menu there is no load to
+   * measure, and nothing is blocked: a ticket of unknowns is not refused.
+   */
+  const grillOffers = useMemo(() => {
+    const out = new Map<string, { disabled?: TicketAction[]; labels?: Partial<Record<TicketAction, string>> }>();
+    if (isGrill || !grillRoom || !menuItems) return out;
+    for (const order of orders) {
+      const offer = grillOffer({ load: grillLoad(order, menuItems), loaded: 0, ...grillRoom });
+      const caption = describeGrillOffer(offer);
+      // Part-fits stay disabled until partial loading lands; full is disabled
+      // for good. Either way the target says why, not just greys out.
+      out.set(order.id, {
+        disabled: offer.kind === 'all' ? undefined : ['grill'],
+        labels: caption ? { grill: caption } : undefined,
+      });
+    }
+    return out;
+  }, [orders, menuItems, grillRoom, isGrill]);
 
   // Per ticket through the cache, so the clock tick that re-renders the board
   // does not re-walk every recipe; the header is the sum of those.
@@ -123,17 +148,36 @@ export function Section({
         </span>
         <span className="font-bold tracking-[0.6px]">
           {title} {String(orders.length).padStart(2, '0')}
-          {capacity !== undefined && (
-            <span style={{ color: atCapacity ? cfg.accent : undefined }}>
-              /{String(capacity).padStart(2, '0')}
-            </span>
-          )}
           {atCapacity && (
             <span className="ml-[8px] text-[12px] font-bold uppercase" style={{ color: cfg.accent }}>
               Full
             </span>
           )}
         </span>
+        {/* "6 / 8 patties" and a fill bar, in place of a ticket count against
+            a ticket capacity: a one-burger ticket and a six-burger ticket do
+            not take the same room (Phase 3, D6). */}
+        {isGrill && grillRoom && (
+          <span className="flex items-center gap-[7px] normal-case" data-grill-patties>
+            <span className="text-[12px] font-bold tabular-nums" style={{ color: atCapacity ? cfg.accent : undefined }}>
+              {grillRoom.used} / {grillRoom.capacity} patties
+            </span>
+            <span
+              aria-hidden
+              className="relative h-[6px] w-[64px] rounded-full overflow-hidden"
+              style={{ background: cfg.bg, border: `1px solid ${cfg.border}` }}
+            >
+              <span
+                className="absolute inset-y-0 left-0 rounded-full"
+                style={{
+                  width: `${Math.min(100, (grillRoom.used / grillRoom.capacity) * 100)}%`,
+                  background: cfg.accent,
+                  transition: 'width 220ms ease-out',
+                }}
+              />
+            </span>
+          </span>
+        )}
         {note && (
           <span className="text-[12px] font-medium opacity-80 normal-case">· {note}</span>
         )}
@@ -215,7 +259,8 @@ export function Section({
                     total={order.total}
                     timestamp={order.timestamp}
                     showTimestamp={showTimestamp}
-                    disabledActions={disabledActions}
+                    disabledActions={grillOffers.get(order.id)?.disabled}
+                    actionLabels={grillOffers.get(order.id)?.labels}
                     frozen={editingOrderIds?.has(order.id) ?? false}
                     onFrozenPress={() => onEditOrder?.(order.id)}
                   />

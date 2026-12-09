@@ -44,7 +44,7 @@ import { crossingLabel, sessionDay } from './src/app/analytics/tabs/FinanceTable
 import { presetGroup, undoPartner, visibleStockRows } from './src/app/analytics/StockHistory';
 import { buildDemoSnapshot } from './demo/data';
 import {
-  addOnsFor, describeGrillOffer, describeTally, fitOnGrill, grillLoad, grillOffer, groupLines, lineKey,
+  addOnsFor, describeGrillOffer, describeTally, fitOnGrill, grillLoad, grillOffer, grillUsed, groupLines, lineKey,
   stockUsageForCart, sumTallies, ticketTally,
   voidInLists, withLineAdded, withLineRemoved,
 } from './src/app/lib/orders';
@@ -3038,6 +3038,22 @@ console.log('\nIdle cutoff');
   check('offer: fits → all, no caption', describeGrillOffer(grillOffer({ load: 2, loaded: 0, used: 0, capacity: 8 })), null);
   // Fries load 0: fits even when the grill is full.
   check('offer: Fries on a full grill → all', grillOffer({ load: 0, loaded: 0, used: 8, capacity: 8 }).kind, 'all');
+}
+
+/* ------------------------------------------- Phase 3: patties on the grill */
+{
+  console.log('\nPhase 3 — grillUsed');
+  // On the grill: a Meal Deal (4) and a Classic (1) → 5. A Deluxe still
+  // preparing (2) and a voided Deluxe on the grill (2) are not on it.
+  const board = [
+    { items: [tl('m-meal')], status: 'grill' as const },
+    { items: [tl('m-classic')], status: 'grill' as const },
+    { items: [tl('m-deluxe')], status: 'preparing' as const },
+    { items: [tl('m-deluxe')], status: 'grill' as const, voidedAt: 1 },
+  ];
+  check('grill used: 4 + 1 = 5', grillUsed(board, demoMenu), 5);
+  // Counting tickets would say 3 (or 2 without the void) — not patties.
+  check('  wrong answer (tickets on the grill, 3) is not it', grillUsed(board, demoMenu) === 3, false);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);

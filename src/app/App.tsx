@@ -16,6 +16,7 @@ import { HistoryProvider, useHistory } from './lib/history';
 import { clearScreenState } from './lib/screenState';
 import { ensureSystemCategories } from './lib/menu';
 import { isLowStock, itemsWithoutRecipe } from './lib/inventory';
+import { grillUsed } from './lib/orders';
 import {
   Button, ConfirmDialog, Dialog, SectionTheme, ToastProvider,
   DANGER, DURATION, EASE, useReducedMotion, useToast,
@@ -79,7 +80,7 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
     claimTicket: sessions.actions.claimTicket,
     sessionsRef: sessions.state.sessionsRef,
     activeTaxRate: settings.state.activeTaxRate,
-    grillCapacityRef: settings.state.grillCapacityRef,
+    grillPattiesRef: settings.state.grillPattiesRef,
     revenuePin: settings.state.currentRevenuePin,
     printOrderIfNeeded: settings.actions.printOrderIfNeeded,
     printEditedOrder: settings.actions.printEditedOrder,
@@ -258,7 +259,7 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
         menu={menu}
         settings={settings}
         stock={stock}
-        grillOnBoard={orders.state.grill.length}
+        grillOnBoard={grillUsed(orders.state.grill, menu.state.menuItems)}
         onWipe={handleWipeData}
         onOtherBoard={handleOrdersNavigation}
         onAssignStock={handleAssignStock}
@@ -295,7 +296,7 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
       <BoardScreen
         orders={orders}
         sessions={sessions}
-        grillCapacity={settings.state.grillCapacity}
+        grillPatties={settings.state.grillPatties}
         onOtherBoard={handleOrdersNavigation}
         menuItems={menu.state.menuItems}
       />
@@ -307,7 +308,7 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
         menu={menu}
         lowStockItems={lowStockItems}
         liveSessionId={sessions.state.live?.id ?? null}
-        grillCapacity={settings.state.grillCapacity}
+        grillPatties={settings.state.grillPatties}
         activeTaxRate={settings.state.activeTaxRate}
         tapToExpandParked={settings.state.tapToExpandParked}
         discountRequiresPin={settings.state.discountRequiresPin}
