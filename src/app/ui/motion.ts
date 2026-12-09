@@ -42,6 +42,23 @@ export const PRESS_SOFT = { scale: 0.985 } as const;
 /** What a card does when the pointer is over it. */
 export const HOVER_LIFT = { y: -2 } as const;
 
+/**
+ * Lift (Phase 7, D4; ADR-043): a control rises 2 px under the pointer and sinks
+ * 1 px *below* rest when pressed. A control that only ever rises never feels
+ * pressed. Asymmetric on purpose: it springs in (`GLIDE`) and drops back fast,
+ * which reads as responsive rather than floaty.
+ *
+ * Transforms only. With reduced motion asked for, callers pass none of these,
+ * and the bloom (`.bloom` in `index.css`) still lights — it is opacity, not
+ * movement.
+ */
+export const LIFT = {
+  hover: { y: -2, transition: GLIDE },
+  press: { y: 1, scale: 0.97, transition: SNAP },
+  /** Back to rest when the pointer leaves: quick, no spring. */
+  out: { duration: DURATION.instant, ease: 'easeOut' } as Transition,
+} as const;
+
 /* ----------------------------------------------------------- page transition */
 
 /**

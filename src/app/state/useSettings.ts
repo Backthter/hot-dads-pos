@@ -5,6 +5,7 @@ import { restoreAction, useHistory } from '../lib/history';
 import { getAppSetting, setAppSetting } from '../../db/persistence';
 import { printOrder, formatTicket } from '../../print/printTicket';
 import type { View } from '../lib/navigation';
+import { DEFAULT_LOOK, LOOK_CLASS, parseLook, type Look } from '../ui/tokens';
 import type { Order } from '../types';
 
 /**
@@ -50,6 +51,8 @@ export function useSettings(currentView: View) {
    */
   const [costBasisNoticeDismissed, setCostBasisNoticeDismissed] = useState(false);
   const [lightMode, setLightMode] = useState(false);
+  /** Current or Darker (Phase 7, ADR-043) — the dark theme's surfaces. */
+  const [look, setLook] = useState<Look>(DEFAULT_LOOK);
   /** Whole-interface zoom. Larger is easier to hit on a counter-top screen. */
   const [uiScale, setUiScale] = useState(1.12);
   const [fullscreen, setFullscreen] = useState(false);
@@ -107,6 +110,9 @@ export function useSettings(currentView: View) {
 
     const savedLightMode = await getAppSetting('light_mode');
     if (savedLightMode !== null) setLightMode(savedLightMode === 'true');
+
+    const savedLook = parseLook(await getAppSetting('look'));
+    if (savedLook !== null) setLook(savedLook);
 
     const savedGrillCapacity = await getAppSetting('grill_capacity');
     if (savedGrillCapacity !== null) setGrillCapacityInput(savedGrillCapacity);
@@ -230,11 +236,18 @@ export function useSettings(currentView: View) {
   useEffect(() => {
     // The theme lives in a `.light` class on <html> — setting only the inline
     // background left every CSS variable on its dark value.
-    document.documentElement.classList.toggle('light', lightMode);
-    const bg = lightMode ? '#fafafa' : '#09090b';
-    document.documentElement.style.backgroundColor = bg;
+    const root = document.documentElement;
+    root.classList.toggle('light', lightMode);
+    // The look is a class too (ADR-043), so every panel reading a variable
+    // changes in the same frame, without a reload.
+    root.classList.toggle(LOOK_CLASS, look === 'darker');
+    // Read back rather than written out here, so the page behind everything is
+    // whatever index.css says this look's page is — one place for the value.
+    const bg = getComputedStyle(root).getPropertyValue('--app-bg').trim()
+      || (lightMode ? '#fafafa' : '#09090b');
+    root.style.backgroundColor = bg;
     document.body.style.backgroundColor = bg;
-  }, [lightMode]);
+  }, [lightMode, look]);
 
   useEffect(() => {
     document.documentElement.style.setProperty('--ui-scale', String(uiScale));
@@ -278,6 +291,7 @@ export function useSettings(currentView: View) {
       tapToExpandParked,
       costBasisNoticeDismissed,
       lightMode,
+      look,
       uiScale,
       fullscreen,
       revenueLocked,
@@ -297,6 +311,7 @@ export function useSettings(currentView: View) {
       setTapToExpandParked,
       setCostBasisNoticeDismissed,
       setLightMode,
+      setLook,
       setUiScale,
       setCurrentRevenuePin,
       setShowRevenuePin,
@@ -323,7 +338,7 @@ export type SettingsHandle = ReturnType<typeof useSettings>;
 export function useSettingsPersistence(settings: SettingsHandle, dataLoaded: boolean): void {
   const {
     autoPrint, printerName, discountRequiresPin, taxEnabled, taxRateInput,
-    lightMode, grillCapacityInput, grillPattiesInput, tapToExpandParked, uiScale,
+    lightMode, look, grillCapacityInput, grillPattiesInput, tapToExpandParked, uiScale,
     costBasisNoticeDismissed,
   } = settings.state;
 
@@ -336,6 +351,7 @@ export function useSettingsPersistence(settings: SettingsHandle, dataLoaded: boo
       await setAppSetting('tax_enabled', String(taxEnabled));
       await setAppSetting('tax_rate', taxRateInput);
       await setAppSetting('light_mode', String(lightMode));
+      await setAppSetting('look', look);
       await setAppSetting('grill_capacity', grillCapacityInput);
       await setAppSetting('grill_patties', grillPattiesInput);
       await setAppSetting('tap_to_expand_parked', String(tapToExpandParked));
@@ -343,6 +359,6 @@ export function useSettingsPersistence(settings: SettingsHandle, dataLoaded: boo
       await setAppSetting('cost_basis_notice_dismissed', String(costBasisNoticeDismissed));
     })();
   }, [autoPrint, printerName, discountRequiresPin, taxEnabled, taxRateInput,
-      lightMode, grillCapacityInput, grillPattiesInput, tapToExpandParked, uiScale,
+      lightMode, look, grillCapacityInput, grillPattiesInput, tapToExpandParked, uiScale,
       costBasisNoticeDismissed, dataLoaded]);
 }

@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { motion } from 'motion/react';
 import {
   BarChart3, Boxes, ChevronLeft, LayoutGrid, ReceiptText, Redo2, Settings as SettingsIcon,
@@ -233,8 +233,11 @@ export function NavTab({
       onClick={onClick}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      className="relative flex items-center gap-[9px] px-[15px] h-[46px] rounded-[11px] text-[15px] font-bold shrink-0 outline-none"
+      // Bloom, not lift (D3): the lit pill slides between tabs by layoutId, and
+      // a tab that moved under the pointer would move the pill's measurement.
+      className="bloom relative flex items-center gap-[9px] px-[15px] h-[46px] rounded-[11px] text-[15px] font-bold shrink-0 outline-none"
       style={{
+        ...({ '--bloom': accent } as CSSProperties),
         color: active ? theme.on : hover ? accent : 'var(--app-text-muted)',
         transition: `color ${DURATION.fast}s`,
         cursor: 'pointer',

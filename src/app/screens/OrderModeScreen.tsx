@@ -7,7 +7,7 @@ import { ParkedSidebar } from '../components/ParkedSidebar';
 import { DiscountField } from '../components/DiscountField';
 import { LowStockNotice, SoldOutPrompt } from '../components/StockNotices';
 import {
-  Button, DANGER, DURATION, EASE, GLIDE, HINT, SECTION_COLOR, SNAP, STATUS_COLOR,
+  Button, DANGER, DURATION, EASE, GLIDE, HINT, LIFT, SECTION_COLOR, SNAP, STATUS_COLOR,
   SectionTheme, Tooltip, alpha, capitalizeFirst, useReducedMotion,
 } from '../ui';
 import { withDisplayNumbers } from '../lib/sessions';
@@ -610,12 +610,16 @@ const MenuTile = React.memo(function MenuTile({
       onClick={onPress}
       onHoverStart={() => setHover(true)}
       onHoverEnd={() => setHover(false)}
-      whileTap={reduced ? undefined : { scale: 0.95 }}
-      transition={reduced ? { duration: 0 } : SNAP}
+      // Lift and bloom (Phase 7, D3–D4): the most-pressed control in the
+      // program, and every press of it commits a line to the cart.
+      whileHover={reduced ? undefined : LIFT.hover}
+      whileTap={reduced ? undefined : { ...LIFT.press, scale: 0.95 }}
+      transition={reduced ? { duration: 0 } : LIFT.out}
       data-menu-tile={name}
       data-sold-out={soldOut ? 'true' : 'false'}
-      className="relative w-full h-full rounded-[12px] flex items-center justify-center overflow-hidden shadow-sm"
+      className="bloom relative w-full h-full rounded-[12px] flex items-center justify-center overflow-hidden shadow-sm"
       style={{
+        ...({ '--bloom': accent } as React.CSSProperties),
         background: hover
           ? `linear-gradient(135deg, ${alpha(accent, 0.16)} 0%, ${alpha(accent, 0.05)} 100%), var(--app-order-card)`
           : 'var(--app-order-card)',
@@ -661,11 +665,14 @@ function PayButton({
         disabled={disabled}
         onHoverStart={() => setHover(true)}
         onHoverEnd={() => setHover(false)}
-        whileTap={disabled || reduced ? undefined : { scale: 0.98 }}
-        transition={reduced ? { duration: 0 } : SNAP}
+        whileHover={disabled || reduced ? undefined : LIFT.hover}
+        whileTap={disabled || reduced ? undefined : { ...LIFT.press, scale: 0.98 }}
+        transition={reduced ? { duration: 0 } : LIFT.out}
         data-pay={label}
-        className="h-[64px] rounded-[11px] flex items-center justify-center gap-[10px] shadow-sm"
+        // `relative` so the bloom sits under this button, not its container.
+        className="bloom relative h-[64px] rounded-[11px] flex items-center justify-center gap-[10px] shadow-sm"
         style={{
+          ...({ '--bloom': '#FE9A00' } as React.CSSProperties),
           background: hover && !disabled
             ? 'linear-gradient(135deg, #FFB33D 0%, #FE9A00 60%, #E58A00 100%)'
             : 'var(--app-order-card)',

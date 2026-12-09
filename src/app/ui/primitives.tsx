@@ -11,7 +11,7 @@ import { Popover, PopoverItem } from './Popover';
 import {
   DANGER, ELEVATION, GLASS, ON_PRIMARY, PRIMARY, RADIUS, SIZE, alpha, readableOn, shade,
 } from './tokens';
-import { DURATION, EASE, GLIDE, HOVER_LIFT, PRESS, SNAP, useReducedMotion } from './motion';
+import { DURATION, EASE, GLIDE, LIFT, useReducedMotion } from './motion';
 
 /**
  * The shared vocabulary. Every screen builds from these, which is the whole
@@ -88,6 +88,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 
   const accent = tone ?? (variant === 'primary' ? PRIMARY : variant === 'danger' ? DANGER : section.color);
   const lit = hover || active || focus;
+  // Bloom only on the filled buttons that commit (D3); every variant lifts.
+  const blooms = variant === 'primary' || variant === 'section';
+  const moves = !disabled && !reduced;
 
   const skin = ((): CSSProperties => {
     switch (variant) {
@@ -153,10 +156,12 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       onHoverEnd={() => setHover(false)}
       onFocus={() => setFocus(true)}
       onBlur={() => setFocus(false)}
-      whileTap={disabled || reduced ? undefined : PRESS}
-      transition={reduced ? { duration: 0 } : SNAP}
-      className={`relative inline-flex items-center justify-center font-semibold select-none outline-none ${className}`}
+      whileHover={moves ? LIFT.hover : undefined}
+      whileTap={moves ? LIFT.press : undefined}
+      transition={reduced ? { duration: 0 } : LIFT.out}
+      className={`relative inline-flex items-center justify-center font-semibold select-none outline-none ${blooms ? 'bloom' : ''} ${className}`}
       style={{
+        ...(blooms ? { '--bloom': accent } as CSSProperties : {}),
         height: metrics.height,
         paddingInline: children ? metrics.padding : 0,
         width: block ? '100%' : children ? undefined : metrics.height,
@@ -817,9 +822,10 @@ export function LiftCard({
       onClick={onClick}
       onHoverStart={() => setHover(true)}
       onHoverEnd={() => setHover(false)}
-      whileHover={reduced ? undefined : HOVER_LIFT}
-      whileTap={reduced ? undefined : PRESS}
-      transition={reduced ? { duration: 0 } : SNAP}
+      // Lift only: a card is a row of a grid, not a commit (D3).
+      whileHover={reduced ? undefined : LIFT.hover}
+      whileTap={reduced ? undefined : LIFT.press}
+      transition={reduced ? { duration: 0 } : LIFT.out}
       className={`relative text-left rounded-[14px] border overflow-hidden ${className}`}
       style={{
         background: hover || active
