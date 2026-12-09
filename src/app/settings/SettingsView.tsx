@@ -282,7 +282,7 @@ function MenuSettings({
             onDeleteCategory={onDeleteCategory}
             onUpdateMenuItem={onUpdateMenuItem}
             onDeleteMenuItem={onDeleteMenuItem}
-            onAddItem={() => { setItemCategory(category.name); setAddingItem(true); }}
+            onAddItem={(name, price) => onAddMenuItem(name, price, category.name)}
             canDeleteCategory={categories.length > 1 && !isSystemCategory(category)}
           />
         ))}
@@ -351,11 +351,38 @@ function CategoryPanel({
   onDeleteCategory: (id: string) => void;
   onUpdateMenuItem: (id: string, patch: Partial<MenuItem>) => void;
   onDeleteMenuItem: (id: string) => void;
-  onAddItem: () => void;
+  onAddItem: (name: string, price: number) => void;
   canDeleteCategory: boolean;
 }) {
   const theme = useSection();
   const system = isSystemCategory(category);
+  /**
+   * The category's own add row (Phase 4, 4.5). The `+` used to open the
+   * page-level form with no transition, so it read as a dead button; now a row
+   * opens here, animated, focused and lit, and the `+` turns into the `×` that
+   * closes it. Enter adds the item and leaves an empty row ready for the next:
+   * six items should not take six presses of `+`.
+   */
+  const [adding, setAdding] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newPrice, setNewPrice] = useState('');
+  const nameRef = useRef<HTMLInputElement | null>(null);
+  const priceRef = useRef<HTMLInputElement | null>(null);
+  useBackHandler(adding, `adding to ${category.name}`, () => setAdding(false));
+  const closeAdd = () => { setAdding(false); setNewName(''); setNewPrice(''); };
+  const commitAdd = () => {
+    const price = parseFloat(newPrice);
+    if (!newName.trim()) { nameRef.current?.focus(); return; }
+    if (!Number.isFinite(price) || price <= 0) { priceRef.current?.focus(); return; }
+    onAddItem(capitalizeFirst(newName.trim()), price);
+    setNewName('');
+    setNewPrice('');
+    nameRef.current?.focus();
+  };
+  const addKeys = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') { e.stopPropagation(); closeAdd(); }
+    if (e.key === 'Enter') { e.preventDefault(); commitAdd(); }
+  };
 
   return (
     <Panel padded={false} className="p-[16px]">
@@ -380,8 +407,12 @@ function CategoryPanel({
           </Tooltip>
         )}
         <IconButton
-          variant="quiet" size="sm" onClick={onAddItem}
-          aria-label={`Add an item to ${category.name}`} icon={<Plus size={18} />}
+          variant="quiet" size="sm"
+          onClick={() => (adding ? closeAdd() : setAdding(true))}
+          active={adding}
+          aria-label={adding ? `Stop adding to ${category.name}` : `Add an item to ${category.name}`}
+          data-category-add={category.id}
+          icon={adding ? <X size={18} /> : <Plus size={18} />}
         />
         {!system && (
           <IconButton
@@ -393,6 +424,44 @@ function CategoryPanel({
           />
         )}
       </div>
+
+      <AnimatePresence initial={false}>
+        {adding && (
+          <Collapse key="add-row">
+            <div
+              className="flex items-center gap-[8px] rounded-[12px] p-[8px] mb-[10px]"
+              style={{ border: `1.5px solid ${theme.color}`, background: theme.soft, boxShadow: `0 0 0 3px ${theme.soft}` }}
+              data-category-add-row={category.id}
+            >
+              <input
+                ref={nameRef}
+                autoFocus
+                value={newName}
+                onChange={e => setNewName(capitalizeFirst(e.target.value))}
+                onKeyDown={addKeys}
+                placeholder={`New in ${category.name}`}
+                aria-label={`Name of the new item in ${category.name}`}
+                className="flex-1 min-w-0 bg-[var(--app-bg-darker)] text-[var(--app-text)] text-[16px] font-semibold px-[10px] h-[40px] rounded-[9px] focus:outline-none"
+              />
+              <span className="text-[var(--app-text-muted)] text-[13px] font-semibold">Rs</span>
+              <input
+                ref={priceRef}
+                inputMode="decimal"
+                value={newPrice}
+                onChange={e => setNewPrice(e.target.value.replace(/[^\d.]/g, ''))}
+                onKeyDown={addKeys}
+                placeholder="500"
+                aria-label="Price"
+                className="w-[86px] bg-[var(--app-bg-darker)] text-[var(--app-text)] text-[15px] font-bold text-right px-[10px] h-[40px] rounded-[9px] focus:outline-none"
+              />
+              <Button variant="primary" size="sm" onClick={commitAdd}
+                disabled={!newName.trim() || !(parseFloat(newPrice) > 0)}>
+                Add
+              </Button>
+            </div>
+          </Collapse>
+        )}
+      </AnimatePresence>
 
       {items.length === 0 ? (
         <p className="text-[var(--app-text-muted)] text-[13px] py-[10px]">
