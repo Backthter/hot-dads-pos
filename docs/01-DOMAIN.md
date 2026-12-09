@@ -466,10 +466,10 @@ every row, because a reversal genuinely moved the shelf and `resulting` records
 where it left it. Convention 6 and ADR-017: **effective for economics, every row
 for levels.**
 
-**Stock history** — the History tab in the Inventory section (the item sheet's
-*Recent* shows that item's last five standing lines and links to it), and History ·
-Stock in Analytics (1C-iv) — hides reversed pairs by default, with a **Show
-undone** toggle. The ledger stays append-only, but add / remove / add is one
+**Stock history.** History · Stock in Analytics (1C-iv) hides reversed pairs by
+default, with a **Show undone** toggle; the item sheet's *Recent* (1G) shows only
+an item's last five standing lines and links to the Inventory History tab, which
+lists every row, reversed ones included. The ledger stays append-only, but add / remove / add is one
 event that did not stand, not three deliveries. On History · Stock a line that is
 half of a pair offers its partner (*Show what this undid* / *Show what undid
 this*), found by adjacency on `referenceId`, and shows the two on their own.

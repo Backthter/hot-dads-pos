@@ -21,7 +21,10 @@ export function MovementRow({
   item?: StockItem;
   onUndo?: (movementId: string) => void;
 }) {
-  const undoable = Boolean(onUndo) && (m.reason === 'added' || m.reason === 'packet');
+  // Not on a row already undone: `undoMovement` ignores a reversed row, so the
+  // button would promise something and do nothing. The History tab offered
+  // exactly that before this row was extracted.
+  const undoable = Boolean(onUndo) && !m.reversed && (m.reason === 'added' || m.reason === 'packet');
   return (
     <motion.div
       layout

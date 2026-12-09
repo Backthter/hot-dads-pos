@@ -1,11 +1,11 @@
 # Where this is
 
-**Now:** Phase 1G-ii — the rest of 1G: the item sheet, the Shelf, the words. **Start at 1G's Task 4** in `plan/V1-REMAINING-PROMPT.md`; Tasks 1–3 are done (`phases/PHASE-1G-STOCKROOM.md`)
+**Now:** Phase 1E — Forecasting, in `plan/V1-REMAINING-PROMPT.md`. 1G is complete (`phases/PHASE-1G-STOCKROOM.md`); 1E's prep list button goes in the Shelf header it built
 **Default branch:** `master`
 **Checks:** 605 in `metrics.check.ts`, all passing — verified at the end of
-1G-i. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
+1G-ii, which added none (it moved screens; its regression was pinned in 1G-i). `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
 writes a `package-lock.json` and flattens the layout.
-**Next ADR:** 034 — `02-DECISIONS.md` ends at ADR-033
+**Next ADR:** 035 — `02-DECISIONS.md` ends at ADR-034
 
 This page is an index of plans, not a plan. One line per phase. If it takes ten
 minutes to read, it has stopped doing its job.
@@ -29,6 +29,7 @@ Updated by every phase, as part of that phase's work.
 | **1C-iv** | The Inventory table — cover in *services* of a usual market, not days; count variance as the sum of the counts; History · Stock, the last empty state; Business as two tables with share of profit over costed items only; Finance gains revenue per hour and loses its duplicate panel | 027–029 |
 | **1F** | Void from the ticket menu on release, undo as the safety net, and a void takes its open edit; add-ons as menu items sold on their own line, attached to a parent; declared patties and a burger tally per ticket, section and cart | 030–032 |
 | **1G-i** | 1G to its cut line: popovers stop closing when their own list scrolls; ingredients chosen from a pop-up grid of the shelf; Assign Stock is Recipes, with no-recipe items first and badged | 033 |
+| **1G-ii** | The rest of 1G: one item, one place — the item sheet (Add · Use up · Count · Edit) replaces Manage, Packets and Drain mode; the Shelf's header holds the whole-shelf actions; *Empty*, not *Drain* | 034 |
 
 ## Next
 
@@ -36,9 +37,8 @@ Updated by every phase, as part of that phase's work.
 
 | | | |
 |---|---|---|
-| **1G-ii** | A simpler stockroom, the rest | 1G's Tasks 4–6: the item sheet (add, use up, count, edit), the Shelf with its ⋯ menu, Manage/Packets/Drain retired, *Emptied*; then 1G's Task 7 docs and its item-sheet ADR — in `plan/V1-REMAINING-PROMPT.md` |
 | **1E** | Forecasting | session pace curves and within-day projection; prep forecasting from demand quantiles |
-| **2** | Inventory and units | continuous unit entry; portions (grams per patty); Drain → Delete (1G-ii takes it as *Empty*); the unassigned-recipe badge — *Recipes done in 1G-i; Settings and Order Mode left* |
+| **2** | Inventory and units | continuous unit entry; portions (grams per patty); ~~Drain → Delete~~ — *done in 1G-ii as* Empty *(ADR-034)*; the unassigned badge — *Recipes done, Settings and Order Mode left* |
 | **3** | The grill, in patties | capacity counts portions, not tickets; partial loading |
 | **4** | Menu settings repair | deals inline; obvious add; deferred category reorder with a lifted drag |
 | **5** | Five menus to four | Orders absorbs All Orders; the navbar rebuild |

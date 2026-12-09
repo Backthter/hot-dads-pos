@@ -1659,3 +1659,54 @@ The rest of 1G's design — one item sheet replacing Manage, Packets and Drain m
 **Rejected:** *Keeping the dropdown now it scrolls* — fixes the defect and keeps
 the wrong shape. *Creating stock items from the picker* — one screen doing two
 jobs; the Shelf is where items are made.
+
+---
+
+## ADR-034 — One item, one place: the stock item sheet replaces Manage, Packets and Drain mode
+
+**Status:** accepted · 2026-12 · Owner's direction 2026-12-09 · Takes `V1-PERSONAL.md` 2.2 (as *Empty*, not *Delete*) and completes the part of 2.3 that ADR-033 began · Completes 1G
+
+**Context:** Inventory hid what it did behind where it was. Writing off waste
+was *Add Stock → Manage stock → the item → editor → Subtract → Waste*; a packet
+size had its own screen; counting one item meant counting the whole shelf;
+emptying after a market was a mode inside Manage. One item was edited in three
+places (quick add, Manage's editor, Packets), and taking stock away lived on a
+different screen from adding it. The tab called *Add Stock* was really the shelf.
+
+**Decision:** Inventory has three tabs, **Shelf · Recipes · History**. Tapping
+an item on the Shelf (or in the shelf sidebar, from either tab) opens its **item
+sheet**, a `Dialog` with four segments:
+
+- **Add** — the old quick add's body (`QuickAddBody`), amount or packets, with
+  what the lot cost.
+- **Use up** — **Waste** or **Fix the number** (`correction`), nothing else. The
+  editor's subtracted *Stock take* is gone: a count is the next segment.
+- **Count** — one number, written as a one-line `stockTake`, so its variance is
+  a count's and reaches count variance and shrinkage (ADR-028).
+- **Edit** — the stock editor's fields and the packet's, saved in one undo step
+  through `saveStockItem`; below a divider, **Empty to zero** and **Delete item**,
+  each with its own sentence.
+
+Whole-shelf actions are the Shelf header's: *New item*, *Count everything*,
+*Reorder (N)* — always shown — and a ⋯ menu holding *Empty everything…*.
+Manage, Packets and Drain mode are retired as screens; their contents moved.
+Every action is a handler that already existed, with its undo entry and confirm;
+the phase wrote none.
+
+**Why *Empty* and not *Delete*.** `V1-PERSONAL.md` 2.2 asked for *Drain* to be
+renamed *Delete*. In a sheet whose danger area must also hold *Delete item*,
+that puts two controls with the same word side by side, one of which keeps the
+item at 0 and records a loss while the other removes the item and its recipes.
+The action is *Empty to zero*, the movement reads **Emptied**, and the stored
+reason stays `'drained'` so every row on record reads unchanged.
+
+**The edit form has no amount field when it is in the sheet.** The sheet stays
+open across actions, so an amount read when Edit opened and saved after a
+delivery would quietly take the delivery back off as an `edit`. Quantity changes
+are Add, Use up and Count, each of which writes the movement it means.
+
+**Rejected:** *Keeping Manage as a list beside the sheet* — the same item edited
+in two places again. *Packet fields saved through `setPacket` on their own* —
+one Save would then have been two undo entries for one change. *A swipe or
+long-press menu on tiles instead of a sheet* — nothing to read the item's number
+against while acting on it, and no room for Edit.

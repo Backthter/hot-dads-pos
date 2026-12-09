@@ -429,6 +429,48 @@ expected result, not a finding. Phase 6 decides whether the export marks them.
 
 ---
 
+## Use up and the item sheet's correction can take an item below zero
+
+**Found:** 1G-ii (present in the old editor's *Subtract* since before Phase 0)
+· **Take it:** Phase 2, with the quantity field
+**Where:** `UseUpPanel` in `src/app/inventory/ItemSheet.tsx` → `adjustStock`
+in `src/app/state/useStock.ts`. Neither caps the amount at what is on hand.
+
+**What happens if it is not fixed:** writing off 12 buns when the app thinks
+there are 10 leaves the shelf at −2, which reads as a miscount rather than as a
+typo. It is moved here unchanged — 1G moves actions and does not alter them.
+Phase 2's one quantity field is the natural place to refuse it, with a hint
+pointing at Count.
+
+---
+
+## Two reorder buttons, counting different things
+
+**Found:** 1G-ii · **Take it:** Phase 5, with the navbar rebuild
+**Where:** `InventoryView.tsx` — the nav bar's pulsing *N low · reorder* counts
+`isLowStock`; the Shelf header's *Reorder (N)* (D8) counts `reorderList`, which
+also includes items about to run out by their consumption rate.
+
+**What happens if it is not fixed:** the bar can say *2 low* while the header
+says *Reorder (3)*, both opening the same list. Left because the nav-bar button
+is the alert that shows on every Inventory tab, and the bar is rebuilt in
+Phase 5.
+
+---
+
+## `setPacket` has no caller
+
+**Found:** 1G-ii · **Take it:** Phase 2, or delete it there
+**Where:** `setPacket` in `src/app/state/useStock.ts`. Its one caller was the
+Packets screen, deleted in 1G; packets are now saved with the item through
+`saveStockItem` in the item sheet's Edit (ADR-034).
+
+**What happens if it is not fixed:** nothing breaks; it is a handler with an
+undo entry that nothing can reach. Phase 2 edits packet entry in units and can
+use it or delete it.
+
+---
+
 ## Actual food cost fell for periods containing positive corrections
 
 **Found:** 1A · **Take it:** nothing to take — recorded so it is not mistaken
