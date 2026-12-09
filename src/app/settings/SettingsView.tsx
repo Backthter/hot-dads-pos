@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  ArrowUpDown, Check, GripVertical, Layers, Lock, Monitor, Percent, Plus, Printer,
+  ArrowUpDown, Check, GripVertical, Lock, Monitor, Percent, Plus, Printer,
   ShieldCheck, SlidersHorizontal, Trash2, Utensils, UtensilsCrossed, X,
 } from 'lucide-react';
 import { NavActions, NavSlot, NavTab, NavTabs } from '../components/Navigation';
@@ -533,7 +533,6 @@ function MenuItemRow({
   showCategory?: boolean;
 }) {
   const theme = useSection();
-  const [openDeal, setOpenDeal] = useState(false);
   const isDeal = isDealItem(item, categories);
   const components = menuItems.filter(mi => mi.id !== item.id && !mi.dealItems?.length);
   // What an add-on can be offered on: anything that is neither a deal nor an
@@ -656,20 +655,6 @@ function MenuItemRow({
           </Tooltip>
         )}
 
-        {isDeal && (
-          <Button
-            variant="quiet"
-            size="sm"
-            active={openDeal}
-            icon={<Layers size={15} />}
-            onClick={() => setOpenDeal(v => !v)}
-            data-deal-toggle={item.id}
-          >
-            {item.dealItems?.length
-              ? `${item.dealItems.length} item${item.dealItems.length === 1 ? '' : 's'} inside`
-              : 'Set what is inside'}
-          </Button>
-        )}
       </div>
 
       {item.addOn && !isDeal && (
@@ -701,10 +686,10 @@ function MenuItemRow({
         </div>
       )}
 
-      <AnimatePresence initial={false}>
-        {isDeal && openDeal && (
-          <Collapse key="deal">
-            <div className="pt-[11px] border-t" style={{ borderColor: theme.line }}>
+      {/* A deal's contents are the deal (Phase 4, 4.2): shown, not behind a
+          toggle. Hidden, finding the deal you meant meant opening each one. */}
+      {isDeal && (
+            <div className="pt-[11px] border-t" style={{ borderColor: theme.line }} data-deal-contents={item.id}>
               <div className="flex items-center justify-between mb-[10px] gap-[8px] flex-wrap">
                 <span className="text-[var(--app-text-muted)] text-[11px] font-bold uppercase tracking-[0.7px]">
                   What is in this deal
@@ -774,9 +759,7 @@ function MenuItemRow({
                 </div>
               )}
             </div>
-          </Collapse>
-        )}
-      </AnimatePresence>
+      )}
     </motion.div>
   );
 }
