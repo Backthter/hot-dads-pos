@@ -189,7 +189,7 @@ export function FinanceTab({
         <KpiCard
           label="Waste + variance" value={shrink.waste + shrink.variance} format={money}
           tone={shrink.waste + shrink.variance > 0 ? DANGER : undefined}
-          definition="Anything written off as waste, drained at the end of a market, or come up short at a stock take — valued at what it cost you. This is money that left without a sale."
+          definition="Anything written off as waste, emptied at the end of a market, or come up short at a stock take — valued at what it cost you. This is money that left without a sale."
         />
       </div>
 

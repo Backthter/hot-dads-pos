@@ -332,7 +332,10 @@ export const MOVEMENT_LABELS: Record<StockMovementReason, string> = {
   // and the ledger is read by someone standing at a counter.
   reversal: 'Undone',
   edit: 'Edited',
-  drained: 'Drained',
+  // The stored reason stays 'drained' (rows on record carry it); the screen
+  // says Emptied (1G, D5). The control is *Empty to zero*, and *Drain* sat
+  // next to *Delete* reading as the same thing.
+  drained: 'Emptied',
   stocktake: 'Stock take',
 };
 
