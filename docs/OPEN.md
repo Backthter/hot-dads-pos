@@ -583,6 +583,28 @@ number was the wrong one.
 
 ---
 
+## Switching between Take order and All orders fades the whole page
+
+**Found:** 5 · **Take it:** Phase 7, if the owner minds
+**Where:** `src/app/App.tsx`, the `AnimatePresence` keyed on `currentView`;
+`OrdersTabs` in `src/app/components/Navigation.tsx`.
+
+The two Orders tabs are separate views (ADR-041), so switching between them is a
+section change as far as `App.tsx` is concerned: the whole page, bar included,
+cross-dissolves, where a tab in Analytics or Inventory swaps only the content
+under a bar that stays put. It is quick (`DURATION.base`) and is exactly what
+the old quick-swap button did, so nothing regressed; it is just not the same
+feel as the other sections' tabs.
+
+**What happens if it is not fixed:** nothing breaks. The bar flickers through a
+fade on every tab press in Orders and nowhere else.
+
+**The fix if wanted:** key the page on the section (`orderMode` and `allOrders`
+both → `orders`) so the page stays and only its content swaps — then check that
+the two screens' different bars do not jump, which is why it was not done here.
+
+---
+
 ## Closed
 
 Kept so that a later reading knows the register got shorter on purpose.

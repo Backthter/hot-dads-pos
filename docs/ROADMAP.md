@@ -1,10 +1,10 @@
 # Where this is
 
-**Now:** Phase 5 — Five menus to four, in `plan/V1-REMAINING-PROMPT.md`. Phase 4 is complete (`phases/PHASE-4-MENU-SETTINGS.md`)
+**Now:** Phase 6 — The Excel export, in `plan/V1-REMAINING-PROMPT.md`. Phase 5 is complete (`phases/PHASE-5-FIVE-MENUS-TO-FOUR.md`)
 **Default branch:** `master`
-**Checks:** 754 in `metrics.check.ts`, all passing — Phase 4 added 11. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
+**Checks:** 758 in `metrics.check.ts`, all passing — Phase 5 added 4. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
 writes a `package-lock.json` and flattens the layout.
-**Next ADR:** 041 — `02-DECISIONS.md` ends at ADR-040 (a category reorder is one undo step, Phase 4)
+**Next ADR:** 042 — `02-DECISIONS.md` ends at ADR-041 (Orders is one section with two screens, Phase 5)
 
 This page is an index of plans, not a plan. One line per phase. If it takes ten
 minutes to read, it has stopped doing its job.
@@ -34,6 +34,7 @@ Updated by every phase, as part of that phase's work.
 | **2** | One quantity field everywhere — `1.5kg`, `2 L`, a bare number — with the family chosen once; portions as a lens (*4.2 kg — about 32 patties*), recipes keep their grams; the no-recipe `!` in Settings and Order Mode and a count on the home tile; Use up stops at the shelf | 038 |
 | **3** | The grill counts patties, not tickets — a ticket's load from the tally, capacity as patties that fit; a ticket that does not fit whole puts on what fits and shows *2/3 on*; the target says why instead of greying out | 039 |
 | **4** | Deals show their contents inline and *Sold separately* as text, never written into the price; a category's `+` opens an add row there; Enter closes a form, Shift+Enter keeps it; the category drag is a draft with a lifted copy, committed on Done as one undo | 040 |
+| **5** | Order Mode and All Orders are one Orders section with *Take order* and *All orders* tabs, each in its own colour; Home has four tiles; the bar is back · Home · tabs │ undo · redo · title, flat, with no quick-swap button | 041 |
 
 ## Next
 
@@ -41,7 +42,6 @@ Updated by every phase, as part of that phase's work.
 
 | | | |
 |---|---|---|
-| **5** | Five menus to four | Orders absorbs All Orders; the navbar rebuild |
 | **6** | The Excel export | a sales report with chronological sheets, real formulas, and the revenue lock applied |
 | **7** | Visual direction | blacker blacks; bloom under interactive controls; lift on hover |
 
