@@ -14,6 +14,8 @@ import { QuickAddPanel } from './QuickAddPanel';
 import { PacketsScreen } from './PacketsScreen';
 import { StockEditor } from './StockEditor';
 import { AssignScreen } from './AssignScreen';
+import { MovementRow } from './MovementRow';
+import { ItemSheet } from './ItemSheet';
 import { NavActions, NavSlot, NavTab, NavTabs } from '../components/Navigation';
 import { useBackHandler, useTabStep } from '../lib/navigation';
 import { useStickyState } from '../lib/screenState';
@@ -88,6 +90,11 @@ export function InventoryView({
   const [pulse, setPulse] = useState<{ id: string; delta: number; key: number } | null>(null);
   const [expandedEstimate, setExpandedEstimate] = useState<string | null>(null);
   const [showReorder, setShowReorder] = useState(false);
+  /** The stock item whose sheet is open (1G, D2), by id so it reads live. */
+  const [sheetId, setSheetId] = useState<string | null>(null);
+  const sheetItem = sheetId ? stockItems.find(s => s.id === sheetId) ?? null : null;
+  /** The History tab's item filter, held here so the sheet can set it. */
+  const [historyFilter, setHistoryFilter] = useState<string>('all');
   /** Manage stock doubles as the place stock is emptied, behind a mode. */
   const [draining, setDraining] = useState(false);
 
@@ -215,14 +222,20 @@ export function InventoryView({
                 expandedEstimate={expandedEstimate}
                 reorderCount={reorder.length}
                 onHoverChange={setHoveredId}
-                onPick={id => { setTab('add'); setScreen({ kind: 'quickAdd', itemId: id }); }}
+                onPick={id => setSheetId(id)}
                 onOpenReorder={() => setShowReorder(true)}
                 onToggleEstimate={id => setExpandedEstimate(prev => (prev === id ? null : id))}
               />
             )}
           </div>
         ) : tab === 'history' ? (
-          <HistoryPanel movements={movements} stockItems={stockItems} onUndo={onUndoMovement} />
+          <HistoryPanel
+            movements={movements}
+            stockItems={stockItems}
+            onUndo={onUndoMovement}
+            filter={historyFilter}
+            onFilterChange={setHistoryFilter}
+          />
         ) : (
           <div className="flex gap-[16px] h-full min-h-0">
             {/* Left — grid and its sub-screens */}
@@ -292,7 +305,7 @@ export function InventoryView({
                             item={item}
                             highlighted={hoveredId === item.id}
                             onHoverChange={h => setHoveredId(h ? item.id : null)}
-                            onPress={() => setScreen({ kind: 'quickAdd', itemId: item.id })}
+                            onPress={() => setSheetId(item.id)}
                             subtitle={item.packetSize
                               ? `1 ${item.packetLabel || 'packet'} = ${formatQuantityLabel(item.packetSize, item.unit)}`
                               : undefined}
@@ -482,7 +495,6 @@ export function InventoryView({
                       item={screen.itemId ? stockItems.find(s => s.id === screen.itemId) : undefined}
                       onSave={item => { onSaveStockItem(item); setScreen({ kind: 'manage' }); }}
                       onDelete={id => { onDeleteStockItem(id); setScreen({ kind: 'manage' }); }}
-                      onSubtract={(id, amount, reason) => adjust(id, -amount, reason)}
                       onBack={() => setScreen({ kind: 'manage' })}
                     />
                   </motion.div>
@@ -500,13 +512,26 @@ export function InventoryView({
               expandedEstimate={expandedEstimate}
               reorderCount={reorder.length}
               onHoverChange={setHoveredId}
-              onPick={id => setScreen({ kind: 'quickAdd', itemId: id })}
+              onPick={id => setSheetId(id)}
               onOpenReorder={() => setShowReorder(true)}
               onToggleEstimate={id => setExpandedEstimate(prev => (prev === id ? null : id))}
             />
           </div>
         )}
       </div>
+
+      <ItemSheet
+        item={sheetItem}
+        movements={movements}
+        onAdjustStock={adjust}
+        onStockTake={onStockTake}
+        onSaveStockItem={onSaveStockItem}
+        onDrainStock={onDrainStock}
+        onDeleteStockItem={onDeleteStockItem}
+        onUndoMovement={onUndoMovement}
+        onAllHistory={id => { setSheetId(null); setHistoryFilter(id); setTab('history'); }}
+        onClose={() => setSheetId(null)}
+      />
 
       <AnimatePresence>
         {showReorder && (
@@ -814,10 +839,21 @@ function ProductEstimatePanel({
 
 /* ----------------------------------------------------------------- history */
 
+/**
+ * The History tab. Its item filter is held by `InventoryView`, so the item
+ * sheet's *All history* link can open it already filtered to that item.
+ */
 function HistoryPanel({
-  movements, stockItems, onUndo,
-}: { movements: StockMovement[]; stockItems: StockItem[]; onUndo: (id: string) => void }) {
-  const [filter, setFilter] = useState<string>('all');
+  movements, stockItems, onUndo, filter, onFilterChange,
+}: {
+  movements: StockMovement[];
+  stockItems: StockItem[];
+  onUndo: (id: string) => void;
+  /** A stock item id, or `'all'`. */
+  filter: string;
+  onFilterChange: (filter: string) => void;
+}) {
+  const setFilter = onFilterChange;
 
   const rows = useMemo(() => {
     const sorted = [...movements].sort((a, b) => b.timestamp - a.timestamp);
@@ -847,47 +883,14 @@ function HistoryPanel({
         {rows.length === 0 ? (
           <p className="text-[var(--app-text-muted)] text-[13px]">Nothing recorded yet.</p>
         ) : (
-          rows.map(m => {
-            const item = stockItems.find(s => s.id === m.stockItemId);
-            const undoable = m.reason === 'added' || m.reason === 'packet';
-            return (
-              <motion.div
-                key={m.id}
-                layout
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="flex items-center gap-[10px] rounded-[10px] border border-[var(--app-border)] bg-[var(--app-bg-darker)] px-[12px] h-[46px]"
-              >
-                <StockIcon id={item?.iconId} size={16} color="var(--app-text-muted)" />
-                <span className="text-[var(--app-text)] text-[13px] font-medium w-[140px] truncate">
-                  {item?.name ?? 'Removed item'}
-                </span>
-                <span
-                  className="text-[13px] font-bold tabular-nums w-[92px]"
-                  style={{ color: m.delta >= 0 ? GOOD : DANGER }}
-                >
-                  {m.delta >= 0 ? '+' : '−'}{formatQuantityLabel(Math.abs(m.delta), item?.unit ?? 'pcs')}
-                </span>
-                <span className="text-[var(--app-text-secondary)] text-[12px] truncate">
-                  {MOVEMENT_LABELS[m.reason]}{m.note ? ` · ${m.note}` : ''}
-                </span>
-                <span className="ml-auto text-[var(--app-text-muted)] text-[11px] shrink-0">
-                  {new Date(m.timestamp).toLocaleString([], {
-                    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-                  })}
-                </span>
-                {undoable && (
-                  <button
-                    onClick={() => onUndo(m.id)}
-                    className="text-[11px] font-semibold shrink-0"
-                    style={{ color: ACCENT }}
-                  >
-                    Undo
-                  </button>
-                )}
-              </motion.div>
-            );
-          })
+          rows.map(m => (
+            <MovementRow
+              key={m.id}
+              movement={m}
+              item={stockItems.find(s => s.id === m.stockItemId)}
+              onUndo={onUndo}
+            />
+          ))
         )}
       </div>
     </div>
