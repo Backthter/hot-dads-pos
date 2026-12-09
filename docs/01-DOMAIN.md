@@ -459,6 +459,10 @@ History · Stock filters with the shared condition language through
 
 ## Assignment (the recipe)
 
+*Shown as **Recipes** in Inventory since 1G (it was Assign Stock). Ingredients
+are chosen from `StockPicker`, a grid of the shelf; items with no recipe are
+listed first with a* No recipe *badge (ADR-033).*
+
 `MenuItemStockAssignment` · `src/app/types.ts` · table `stock_assignments`
 
 "One of this menu item uses this much of this stock item." Together, the

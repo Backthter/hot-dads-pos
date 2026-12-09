@@ -43,6 +43,8 @@ export function Popover({
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<Rect | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  /** The open panel. Portalled, so never inside `hostRef` — see the scroll rule. */
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
   const close = useCallback(() => setOpen(false), []);
 
@@ -76,10 +78,19 @@ export function Popover({
 
   // A panel positioned once cannot follow its trigger, so scrolling closes it
   // rather than leaving it stranded somewhere the button no longer is.
+  //
+  // Except a scroll of the panel itself. The panel is portalled to the body, so
+  // it is never inside `hostRef` — which wraps only the trigger — and checking
+  // `hostRef` alone meant scrolling a long list closed it: every `Select` with
+  // more than about seven options, Assign Stock's ingredient list among them,
+  // could not reach the options below the fold (1G). The panel has its own ref
+  // for that reason.
   useEffect(() => {
     if (!open) return;
+    const inside = (target: EventTarget | null, el: HTMLElement | null) =>
+      Boolean(el && target instanceof Node && el.contains(target));
     const onScroll = (e: Event) => {
-      if (hostRef.current && e.target instanceof Node && hostRef.current.contains(e.target)) return;
+      if (inside(e.target, hostRef.current) || inside(e.target, panelRef.current)) return;
       close();
     };
     window.addEventListener('scroll', onScroll, true);
@@ -98,6 +109,7 @@ export function Popover({
         <AnimatePresence>
           {open && anchor && (
             <PopoverPanel
+              panelRef={panelRef}
               anchor={anchor}
               align={align}
               width={width}
@@ -116,8 +128,9 @@ export function Popover({
 }
 
 function PopoverPanel({
-  anchor, align, width, maxHeight, label, onDismiss, children,
+  panelRef, anchor, align, width, maxHeight, label, onDismiss, children,
 }: {
+  panelRef: React.MutableRefObject<HTMLDivElement | null>;
   anchor: Rect;
   align: 'left' | 'right';
   width: number;
@@ -157,7 +170,7 @@ function PopoverPanel({
           program feel slow. */}
       <div className="fixed inset-0 z-[190]" onMouseDown={onDismiss} />
       <motion.div
-        ref={ref}
+        ref={el => { ref.current = el; panelRef.current = el; }}
         role="menu"
         aria-label={label}
         initial={reduced ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
@@ -175,6 +188,9 @@ function PopoverPanel({
           background: 'rgba(20,20,25,0.94)',
           boxShadow: ELEVATION.high,
           ...GLASS.floating,
+          // A wheel or a finger at the end of the list stops at the list, rather
+          // than carrying on into the page behind and scrolling that instead.
+          overscrollBehavior: 'contain',
         }}
       >
         {children}

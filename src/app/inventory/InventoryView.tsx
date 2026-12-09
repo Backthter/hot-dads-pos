@@ -30,7 +30,7 @@ type Tab = 'add' | 'assign' | 'history';
 
 const TAB_LABEL: Record<Tab, string> = {
   add: 'Add Stock',
-  assign: 'Assign Stock',
+  assign: 'Recipes',
   history: 'History',
 };
 type Screen =
@@ -147,7 +147,7 @@ export function InventoryView({
         <NavTabs>
           {([
             { id: 'add', label: 'Add Stock', icon: Package, hint: HINT.addStock },
-            { id: 'assign', label: 'Assign Stock', icon: Settings2, hint: HINT.assignStock },
+            { id: 'assign', label: 'Recipes', icon: Settings2, hint: HINT.assignStock },
             { id: 'history', label: 'History', icon: History, hint: HINT.stockHistory },
           ] as const).map(t => (
             <NavTab
@@ -711,7 +711,7 @@ function ProductEstimatePanel({
 
       {estimates.length === 0 ? (
         <p className="text-[var(--app-text-muted)] text-[12px] mt-[8px]">
-          Assign stock to a menu item to see how many you can make.
+          Give a menu item a recipe to see how many you can make.
         </p>
       ) : (
         <>

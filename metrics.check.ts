@@ -8,7 +8,7 @@
 import {
   BREAK_EVEN_BLOCKED, attachmentPairs, breakEven, breakEvenByItem, breakEvenCrossing, costSummary,
   accumulate, businessRows, deadStock, financeRows, isReceipt, moneyLedger, perUnitChargeOf,
-  foodCost, inventoryRows, inventoryTurnover, itemMargins, itemPerformance, ledgerLevelsAt, queueBands,
+  foodCost, inventoryRows, inventoryTurnover, inventoryValue, itemMargins, itemPerformance, ledgerLevelsAt, queueBands,
   receiptValue, resolveCosts, resolveEntryAmount, resolveRange, salesMix, shrinkageValue,
   stockPurchasesValue, stockoutStats, totalsFor, voidStats,
 } from './src/app/analytics/metrics';
@@ -39,6 +39,8 @@ import {
 } from './src/app/lib/orders';
 import { isDealItem } from './src/app/lib/menu';
 import { formatTicket } from './src/print/printTicket';
+import { pickerOrder } from './src/app/inventory/StockPicker';
+import { recipeOrder } from './src/app/inventory/AssignScreen';
 import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
 import { resolveScope, type Scope } from './src/app/analytics/scope';
@@ -2514,6 +2516,48 @@ check('tally: three singles', describeTally(ticketTally([tl('m-classic', 2), tl(
 check('sumTallies adds field by field',
   sumTallies([meal, ticketTally([tl('m-classic'), tl('m-xpatty', 2, 'm-classic')], demoMenu)]),
   { items: 8, burgers: 4, bySize: { 1: 1, 2: 2, 3: 1 }, unresolved: 0 });
+
+/* ===================================================== Phase 1G · the stockroom */
+
+/* ----------------------------------------------------- the ingredient picker */
+// The demo shelf: Beef patty, Chicken fillet, Burger bun, Cheese slice,
+// Potatoes, Coke can, Sprite can, Napkins. "bu" is in Burger bun and nothing
+// else — not in "Beef patty", whose letters are b…u but not together.
+const demoShelf = demoForStock.stockItems;
+check('picker: "bu" finds Burger bun only',
+  pickerOrder(demoShelf, new Set(), 'bu').map(i => i.name), ['Burger bun']);
+check('picker: case does not matter', pickerOrder(demoShelf, new Set(), 'BU').map(i => i.name), ['Burger bun']);
+// Taken items sort after every untaken one, whatever their names.
+const pickTaken = pickerOrder(demoShelf, new Set(['s-bun', 's-cheese']), '').map(i => i.name);
+check('picker: taken items go last', pickTaken.slice(-2), ['Burger bun', 'Cheese slice']);
+check('  the rest alphabetical', pickTaken.slice(0, 3), ['Beef patty', 'Chicken fillet', 'Coke can']);
+check('picker: an empty query is the whole shelf', pickerOrder(demoShelf, new Set(), '  ').length, demoShelf.length);
+
+/* ---------------------------------------------------------- the Recipes grid */
+// The demo menu: Water has no recipe (on purpose, for `dataQuality`), so it
+// comes first; the Meal Deal is a deal and is not on the grid at all.
+const recipes = recipeOrder(demoMenu, demoForStock.stockAssignments).map(m => m.name);
+check('recipes: Water (no recipe) before Chicken Burger',
+  recipes.indexOf('Water') < recipes.indexOf('Chicken Burger'), true);
+check('  no-recipe items first', recipes[0], 'Water');
+check('  a deal is not on the grid', recipes.includes('Meal Deal'), false);
+check('  the rest alphabetical', recipes.slice(1, 4), ['Beef Deluxe', 'Chicken Burger', 'Classic Burger']);
+
+/* --- no stock figure moves (1G's regression, for Tasks 4–6 when they land) */
+// 1G rearranges stock screens and must not move a number. Recorded on the demo
+// at the 1G cut line, before the item sheet and the Shelf: waste Rs 1,564.22,
+// count variance Rs 215.93, stock bought Rs 205,257, shelf value Rs 33,890.07
+// with one uncosted item. The demo is anchored to local midnight (UTC+5 here).
+{
+  const all = { start: 0, end: Number.MAX_SAFE_INTEGER, label: 'All' };
+  const shrink = shrinkageValue(demoForStock.stockMovements, demoForStock.stockItems, all);
+  const held = inventoryValue(demoForStock.stockItems);
+  check('1G: waste and variance unchanged',
+    [Math.round(shrink.waste * 100) / 100, Math.round(shrink.variance * 100) / 100], [1564.22, 215.93]);
+  check('  stock bought unchanged',
+    stockPurchasesValue(demoForStock.stockMovements, demoForStock.stockItems, 0, Number.MAX_SAFE_INTEGER), 205257);
+  check('  shelf value unchanged', [Math.round(held.total * 100) / 100, held.uncosted], [33890.07, 1]);
+}
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);

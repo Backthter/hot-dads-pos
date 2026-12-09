@@ -3094,7 +3094,7 @@ export function dataQuality(
       id: 'uncosted-lines',
       severity: 'warn',
       count: uncostedLines,
-      message: `${Math.round((uncostedLines / Math.max(1, allLines)) * 100)}% of what you sold has no cost recorded against it, so the profit figures only cover the rest. Assign stock to your menu items to close the gap.`,
+      message: `${Math.round((uncostedLines / Math.max(1, allLines)) * 100)}% of what you sold has no cost recorded against it, so the profit figures only cover the rest. Give your menu items a recipe under Inventory → Recipes to close the gap.`,
     });
   }
 
@@ -3115,7 +3115,7 @@ export function dataQuality(
       id: 'unassigned-items',
       severity: 'info',
       count: unassigned.length,
-      message: `${unassigned.length} menu item${unassigned.length === 1 ? ' has' : 's have'} nothing assigned to ${unassigned.length === 1 ? 'it' : 'them'}, so selling ${unassigned.length === 1 ? 'it takes' : 'them takes'} nothing off the shelf and ${unassigned.length === 1 ? 'it' : 'they'} cannot be costed. Set that up under Inventory → Assign Stock.`,
+      message: `${unassigned.length} menu item${unassigned.length === 1 ? ' has' : 's have'} nothing assigned to ${unassigned.length === 1 ? 'it' : 'them'}, so selling ${unassigned.length === 1 ? 'it takes' : 'them takes'} nothing off the shelf and ${unassigned.length === 1 ? 'it' : 'they'} cannot be costed. Set that up under Inventory → Recipes.`,
     });
   }
 
