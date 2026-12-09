@@ -158,20 +158,26 @@ function MenuSettings({
   }));
   const orphans = menuItems.filter(m => !categories.some(c => c.name === m.category));
 
-  const submitCategory = () => {
+  /**
+   * The page-level forms commit and close on Enter, and commit and stay open on
+   * Shift+Enter (Phase 4, 4.6). Settled against 4.5: a category's own add row
+   * is for adding several, so its Enter opens the next row; these are for
+   * adding one, so theirs closes — with Shift for the time it is not one.
+   */
+  const submitCategory = (keepOpen = false) => {
     if (!categoryName.trim()) return;
     onAddCategory(categoryName.trim());
     setCategoryName('');
-    setAddingCategory(false);
+    if (!keepOpen) setAddingCategory(false);
   };
 
-  const submitItem = () => {
+  const submitItem = (keepOpen = false) => {
     const price = parseFloat(itemPrice);
     if (!itemName.trim() || !Number.isFinite(price) || price <= 0) return;
     onAddMenuItem(itemName.trim(), price, itemCategory);
     setItemName('');
     setItemPrice('');
-    setAddingItem(false);
+    if (!keepOpen) setAddingItem(false);
   };
 
   return (
@@ -204,7 +210,7 @@ function MenuSettings({
       <AnimatePresence initial={false}>
         {addingCategory && (
           <Collapse key="add-category">
-            <Panel title="New category">
+            <Panel title="New category" subtitle="Enter adds it. Shift+Enter adds it and keeps this open.">
               <div className="flex items-end gap-[10px]">
                 <TextInput
                   autoFocus
@@ -212,9 +218,9 @@ function MenuSettings({
                   value={categoryName}
                   placeholder="Sides"
                   onChange={e => setCategoryName(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') submitCategory(); }}
+                  onKeyDown={e => { if (e.key === 'Enter') submitCategory(e.shiftKey); }}
                 />
-                <Button variant="primary" onClick={submitCategory} disabled={!categoryName.trim()}>Add</Button>
+                <Button variant="primary" onClick={() => submitCategory()} disabled={!categoryName.trim()}>Add</Button>
                 <Button variant="ghost" onClick={() => { setAddingCategory(false); setCategoryName(''); }}>Cancel</Button>
               </div>
             </Panel>
@@ -223,23 +229,23 @@ function MenuSettings({
 
         {addingItem && (
           <Collapse key="add-item">
-            <Panel title="New menu item">
+            <Panel title="New menu item" subtitle="Enter adds it. Shift+Enter adds it and keeps this open.">
               <div className="flex items-end gap-[10px] flex-wrap">
                 <div className="flex-1 min-w-[180px]">
                   <TextInput autoFocus label="Name" value={itemName} placeholder="Cheeseburger"
                     onChange={e => setItemName(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') submitItem(); }} />
+                    onKeyDown={e => { if (e.key === 'Enter') submitItem(e.shiftKey); }} />
                 </div>
                 <div className="w-[150px]">
                   <TextInput label="Price" inputMode="numeric" capitalize={false} value={itemPrice} placeholder="500"
                     onChange={e => setItemPrice(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') submitItem(); }} />
+                    onKeyDown={e => { if (e.key === 'Enter') submitItem(e.shiftKey); }} />
                 </div>
                 <div className="w-[190px]">
                   <Select label="Category" value={itemCategory} onChange={value => setItemCategory(value)}
                     options={categories.map(c => ({ value: c.name, label: c.name }))} />
                 </div>
-                <Button variant="primary" onClick={submitItem}
+                <Button variant="primary" onClick={() => submitItem()}
                   disabled={!itemName.trim() || !(parseFloat(itemPrice) > 0)}>Add item</Button>
                 <Button variant="ghost" onClick={() => setAddingItem(false)}>Cancel</Button>
               </div>
