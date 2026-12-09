@@ -34,7 +34,8 @@ import { crossingLabel, sessionDay } from './src/app/analytics/tabs/FinanceTable
 import { presetGroup, undoPartner, visibleStockRows } from './src/app/analytics/StockHistory';
 import { buildDemoSnapshot } from './demo/data';
 import {
-  addOnsFor, groupLines, lineKey, stockUsageForCart, voidInLists, withLineAdded, withLineRemoved,
+  addOnsFor, describeTally, groupLines, lineKey, stockUsageForCart, sumTallies, ticketTally,
+  voidInLists, withLineAdded, withLineRemoved,
 } from './src/app/lib/orders';
 import { isDealItem } from './src/app/lib/menu';
 import { formatTicket } from './src/print/printTicket';
@@ -2465,6 +2466,54 @@ const printed = formatTicket(order({
 const at = (needle: string) => printed.findIndex(l => l.includes(needle));
 check('print: the cheese is under its burger', at('Extra cheese'), at('Classic Burger') + 1);
 check('  and not at the bottom under the Coke', at('Extra cheese') > at('Coke'), false);
+
+/* ------------------------------------------------------------ the tally */
+// Against the demo menu: Classic and Chicken are singles, the Deluxe a double,
+// the Meal Deal is 2 Deluxe + 2 Coke, Extra patty adds one patty.
+const tl = (menuItemId: string, quantity = 1, addOnTo?: string): CartItem => {
+  const m = dm(menuItemId);
+  return {
+    menuItemId, name: m.name, price: m.price, quantity,
+    ...(m.dealItems ? { dealItems: m.dealItems } : {}), ...(addOnTo ? { addOnTo } : {}),
+  };
+};
+// Meal Deal 4 items (2 Deluxe + 2 Coke) + Classic 1 + Fries 2 = 7 items.
+// Burgers: 2 Deluxe doubles + 1 Classic single = 3, {1: 1, 2: 2}.
+const meal = ticketTally([tl('m-meal'), tl('m-classic'), tl('m-fries', 2)], demoMenu);
+check('tally: a deal is what is in it', [meal.items, meal.burgers, meal.bySize], [7, 3, { 1: 1, 2: 2 }]);
+check('  described', describeTally(meal), '7 items · 3 burgers — 1 single, 2 double');
+check('  the wrong answer counts lines', meal.items === 4, false);
+// 2 Classic + 1 extra patty + 1 extra cheese: items 2 (add-ons are not items),
+// burgers 2, the patty on one of them — one single, one double.
+const twoClassic = ticketTally(
+  [tl('m-classic', 2), tl('m-xpatty', 1, 'm-classic'), tl('m-xcheese', 1, 'm-classic')], demoMenu);
+check('tally: add-ons are not items', [twoClassic.items, twoClassic.burgers], [2, 2]);
+check('  the patty lands on one burger', twoClassic.bySize, { 1: 1, 2: 1 });
+check('  not 4 items, not two singles',
+  twoClassic.items !== 4 && JSON.stringify(twoClassic.bySize) !== JSON.stringify({ 1: 2 }), true);
+// 1 Classic + 2 extra patties: both on the one burger, a triple.
+check('tally: two extra patties on one Classic make a triple',
+  ticketTally([tl('m-classic'), tl('m-xpatty', 2, 'm-classic')], demoMenu).bySize, { 3: 1 });
+// Hand check 4: a Classic with an extra patty is one burger, all double.
+check('tally: Classic + extra patty reads as a double',
+  describeTally(ticketTally([tl('m-classic'), tl('m-xpatty', 1, 'm-classic')], demoMenu)),
+  '1 burger — all double');
+check('tally: Meal Deal alone', describeTally(ticketTally([tl('m-meal')], demoMenu)),
+  '4 items · 2 burgers — 2 double');
+check('tally: an extra patty for an absent Deluxe adds nothing',
+  ticketTally([tl('m-classic'), tl('m-xpatty', 1, 'm-deluxe')], demoMenu).bySize, { 1: 1 });
+const gone = ticketTally([{ menuItemId: 'm-gone', name: 'Old item', price: 1, quantity: 2 }], demoMenu);
+check('tally: an unknown item is 2 items, 2 unresolved, no burgers',
+  [gone.items, gone.unresolved, gone.burgers], [2, 2, 0]);
+check('tally: a component found by name still resolves',
+  ticketTally([{ menuItemId: 'm-oldmeal', name: 'Old meal', price: 1, quantity: 1,
+    dealItems: [{ name: 'Beef Deluxe', quantity: 1 }] }], demoMenu).bySize, { 2: 1 });
+check('tally: no burgers reads as items', describeTally(ticketTally([tl('m-fries', 3)], demoMenu)), '3 items');
+check('tally: three singles', describeTally(ticketTally([tl('m-classic', 2), tl('m-chicken')], demoMenu)),
+  '3 burgers — all single');
+check('sumTallies adds field by field',
+  sumTallies([meal, ticketTally([tl('m-classic'), tl('m-xpatty', 2, 'm-classic')], demoMenu)]),
+  { items: 8, burgers: 4, bySize: { 1: 1, 2: 2, 3: 1 }, unresolved: 0 });
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);
