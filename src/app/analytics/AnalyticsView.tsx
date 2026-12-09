@@ -27,7 +27,7 @@ import {
   itemPerformance, popularityTrend, queueBands, salesMix, shrinkageValue,
   stockoutStats, throughput, totalsFor, tradingHours, voidStats,
 } from './metrics';
-import { eventGroups, sessionTradingHours } from '../lib/sessions';
+import { eventGroups, sessionTradingHours, sessionsForStats } from '../lib/sessions';
 import { breakEvenEta, paceCurves, projectSession } from './forecast';
 import type { PaceView } from './tabs/PacePanel';
 import type { CostScope, DateRange, FinanceRow } from './metrics';
@@ -127,6 +127,24 @@ function useStableList<T>(next: readonly T[]): T[] {
   return held.current;
 }
 
+/**
+ * `useStableList` for the stats sessions, comparing the fields
+ * `sessionForStats` can change, so a cut copy rebuilt on a tick with the same
+ * figures does not count as a change.
+ */
+function useStableSessions(next: TradingSession[]): TradingSession[] {
+  const held = useRef(next);
+  const previous = held.current;
+  const same = previous.length === next.length && previous.every((a, i) => {
+    const b = next[i];
+    return a === b || (a.id === b.id && a.status === b.status && a.endedAt === b.endedAt
+      && a.pausedMs === b.pausedMs && a.pausedAt === b.pausedAt && a.startedAt === b.startedAt
+      && a.eventId === b.eventId && a.name === b.name && a.ticketCounter === b.ticketCounter);
+  });
+  if (!same) held.current = next;
+  return held.current;
+}
+
 function sameMembers<T>(a: readonly T[], b: readonly T[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
@@ -166,7 +184,7 @@ function useStableRange(next: DateRange): DateRange {
 export function AnalyticsView(props: AnalyticsViewProps) {
   const {
     orders, menuItems, menuCategories, stockItems, assignments, movements, snapshots, oversells,
-    sessions, events, costs, revenueLocked, onUnlockRevenue,
+    sessions: storedSessions, events, costs, revenueLocked, onUnlockRevenue,
   } = props;
 
   // Sticky, so leaving for Inventory and coming back returns you to the tab
@@ -207,8 +225,20 @@ export function AnalyticsView(props: AnalyticsViewProps) {
    * the orders behind it, and every tick costs a recomputation of the figures
    * that genuinely depend on the time.
    */
-  const sessionIsLive = sessions.some(s => s.status === 'active');
+  const sessionIsLive = storedSessions.some(s => s.status === 'active');
   const now = useNow(sessionIsLive ? 5_000 : 30_000);
+
+  /**
+   * The sessions every figure on this screen reads: a session left running
+   * after its last order is cut off 30 minutes after it (`sessionForStats`).
+   * Status is untouched, so a forgotten session is still the live one here.
+   *
+   * Read-only. The cost panel, which can write, is handed `storedSessions`.
+   * Held steady by value, because the cut is recomputed on every tick but only
+   * changes when a new order arrives or the buffer runs out.
+   */
+  const sessions = useStableSessions(
+    useMemo(() => sessionsForStats(storedSessions, orders, now), [storedSessions, orders, now]));
 
   const resolved = useMemo(
     () => resolveScope(scope, { orders, costs, sessions, events, now }),
@@ -678,7 +708,7 @@ export function AnalyticsView(props: AnalyticsViewProps) {
             {sub === 'costs' ? (
               <CostsPanel
                 costs={costs}
-                sessions={sessions}
+                sessions={storedSessions}
                 events={events}
                 menuItems={menuItems}
                 menuCategories={menuCategories}

@@ -129,6 +129,114 @@ export function sessionTradingHours(session: TradingSession, now: number): numbe
   return sessionTradingMs(session, now) / (60 * 60 * 1000);
 }
 
+/**
+ * Where each moment falls on the session's *trading* clock — milliseconds since
+ * it started, with its pauses taken out.
+ *
+ * **The pauses are placed, not known.** A session stores only the total it
+ * spent paused (`pausedMs`), not when, so an order's trading offset cannot be
+ * read off directly. The paused time is folded into the longest gaps between
+ * consecutive orders (and the start and end), largest first, because a pause is
+ * by definition a stretch with no sales in it — and the overnight gap of a
+ * two-day market is far longer than anything else in the day. Without this, an
+ * order taken the morning after counts the night as trading, and the curve
+ * says the session was a fraction done at a point it had in fact finished.
+ * `docs/OPEN.md` records that an exact answer needs a pause log.
+ *
+ * Returned in the order of `times`. Offsets never go below 0 and never run
+ * backwards.
+ */
+export function tradingOffsets(session: TradingSession, times: number[]): number[] {
+  const start = session.startedAt;
+  const end = Math.max(session.endedAt ?? start, ...times);
+  const order = times.map((t, i) => ({ t: Math.min(end, Math.max(start, t)), i }))
+    .sort((a, b) => a.t - b.t);
+
+  // Boundaries: start, every time in order, end. Gap k lies just before
+  // boundary k + 1, so the k-th sorted time is preceded by gaps 0..k.
+  const bounds = [start, ...order.map(o => o.t), end];
+  const gaps = bounds.slice(1).map((b, k) => b - bounds[k]);
+  const cut = gaps.map(() => 0);
+  let remaining = Math.max(0, session.pausedMs);
+  const bySize = gaps.map((g, k) => ({ g, k })).sort((a, b) => b.g - a.g || a.k - b.k);
+  for (const { g, k } of bySize) {
+    if (remaining <= 0) break;
+    cut[k] = Math.min(g, remaining);
+    remaining -= cut[k];
+  }
+
+  const out = new Array<number>(times.length);
+  let cutSoFar = 0;
+  order.forEach((o, k) => {
+    cutSoFar += cut[k];
+    out[o.i] = Math.max(0, o.t - start - cutSoFar);
+  });
+  return out;
+}
+
+/** How long after its last order a session is still counted as trading. */
+export const IDLE_BUFFER_MS = 30 * 60_000;
+
+/**
+ * The session as the figures should see it, when it was left running.
+ *
+ * Sessions get forgotten: the market packs up, nobody presses *End*, and the
+ * session is ended the next morning — or is still open. Read as stored, that
+ * one evening traded for fourteen hours, its revenue per hour is a seventh of
+ * the truth, its pace curve is mostly flat tail, and its span swallows the next
+ * morning's stock movements. So: if nothing was rung up in the last
+ * `IDLE_BUFFER_MS` before the session's end (or before now, or before the
+ * pause in progress), it is read as having ended `IDLE_BUFFER_MS` after its
+ * last order. A session with no orders at all is measured from its start.
+ *
+ * **For statistics only.** The returned copy is never saved: the stored
+ * session keeps its real `endedAt`, its status is unchanged (a forgotten
+ * session is still the open one on the till), and anything that writes a
+ * session must be handed the original. Only `endedAt` and `pausedMs` change —
+ * paused time after the cut is dropped, folded into the gaps the same way the
+ * pace curves fold it (`tradingOffsets`), so a forgotten overnight pause in the
+ * tail does not eat the hours before it.
+ *
+ * Provisional while the session is open: a quiet spell longer than the buffer
+ * stops the clock, and the next order restarts it from where it was.
+ *
+ * `orderTimes` are the session's own orders, voided ones included — ringing up
+ * an order and then voiding it was still someone at the till.
+ */
+export function sessionForStats(
+  session: TradingSession, orderTimes: number[], now: number,
+): TradingSession {
+  const rawEnd = session.endedAt ?? session.pausedAt ?? now;
+  const times = orderTimes.filter(t => t >= session.startedAt && t <= rawEnd);
+  const cut = Math.max(session.startedAt, ...times) + IDLE_BUFFER_MS;
+  if (cut >= rawEnd) return session;
+
+  // Banked pauses all lie before rawEnd (a pause in progress is after it), so
+  // fold them over [start … orders … cut … rawEnd] and read the cut's offset.
+  const offsets = tradingOffsets(
+    { ...session, endedAt: rawEnd, pausedAt: undefined }, [...times, cut]);
+  const tradingAtCut = offsets[offsets.length - 1];
+  return {
+    ...session,
+    endedAt: cut,
+    pausedAt: undefined,
+    pausedMs: Math.max(0, cut - session.startedAt - tradingAtCut),
+  };
+}
+
+/** `sessionForStats` for every session; untouched ones are the same objects. */
+export function sessionsForStats(
+  sessions: TradingSession[], orders: Order[], now: number,
+): TradingSession[] {
+  const times = new Map<string, number[]>();
+  for (const o of orders) {
+    if (!o.sessionId) continue;
+    const list = times.get(o.sessionId);
+    if (list) list.push(o.timestamp); else times.set(o.sessionId, [o.timestamp]);
+  }
+  return sessions.map(s => sessionForStats(s, times.get(s.id) ?? [], now));
+}
+
 /* ------------------------------------------------------------------ events */
 
 /** What an event can be given when it is made, beyond its name. */

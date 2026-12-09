@@ -23,7 +23,7 @@ import { buildMovement, effectiveMovements, postMovements } from './src/app/lib/
 import {
   allEvents, costEntryIsCoherent, costsFiledAgainstEvent, costsForEvent, describeCostItems,
   describeCostTarget, endSession, eventGroups, eventStatus, needsRefiling, pauseSession,
-  resumeSession, sessionTradingHours, startSession, targetAfterBasisChange, ungroupedSessions,
+  resumeSession, sessionForStats, sessionsForStats, sessionTradingHours, startSession, targetAfterBasisChange, ungroupedSessions,
 } from './src/app/lib/sessions';
 import {
   COST_ENTRY_COLUMNS, costEntryFromRow, costEntryToRow, parseCostAppliesTo,
@@ -2830,6 +2830,60 @@ console.log('\nPrep sheet');
     return l.kind === 'list' ? l.items.reduce((n, r) => n + r.suggested, 0) : null;
   };
   check('prep: demo p95 total above p50 total', (demoPrep(0.95) ?? 0) > (demoPrep(0.5) ?? Infinity), true);
+}
+
+/* ------------------------------------------- the idle cutoff (sessionForStats) */
+// A session not ended after its last order is read as ended 30 minutes after it.
+console.log('\nIdle cutoff');
+{
+  const M = 60_000;
+  const ses = (over: Partial<TradingSession>): TradingSession => ({
+    id: 'i', name: 'i', status: 'ended', startedAt: T, ticketCounter: 0, pausedMs: 0, ...over,
+  });
+  const hours = (s: TradingSession, times: number[], now: number) =>
+    sessionTradingHours(sessionForStats(s, times, now), now);
+
+  // Forgotten overnight: orders at 1:00 and 2:00, ended at 20:00. Last order
+  // 2:00 + 0:30 = 2:30 of trading. Wrong: 20 hours.
+  const forgot = ses({ endedAt: T + 20 * HOUR });
+  check('idle: forgotten session ends 30 min after last order',
+    hours(forgot, [T + HOUR, T + 2 * HOUR], T + 30 * HOUR), 2.5);
+  check('  wrong answer (20 h) is not it', hours(forgot, [T + HOUR, T + 2 * HOUR], T + 30 * HOUR) === 20, false);
+  check('  the stored session is untouched', forgot.endedAt, T + 20 * HOUR);
+  // Last order 3:50, ended 4:00 — inside the buffer, the same object back.
+  const closed = ses({ endedAt: T + 4 * HOUR });
+  check('idle: ended inside the buffer is unchanged',
+    sessionForStats(closed, [T + 230 * M], T + 30 * HOUR) === closed, true);
+  // A pause in the forgotten tail: order at 1:00, ended at 20:00, 5 h paused.
+  // Gaps 1:00, 0:30 (to the cut), 18:30 — the 5 h fold into the 18:30, so
+  // nothing is paused before the cut: 1.5 h. Subtracting 5 h from 1.5 h
+  // would give 0, the wrong answer.
+  check('idle: a pause in the tail is dropped, not subtracted',
+    hours(ses({ endedAt: T + 20 * HOUR, pausedMs: 5 * HOUR }), [T + HOUR], T + 30 * HOUR), 1.5);
+  // An overnight market pause between orders, ended 20 min after the last:
+  // unchanged. Order 1:00, 10 h pause, order 12:00, ended 12:20.
+  const market = ses({ endedAt: T + 12 * HOUR + 20 * M, pausedMs: 10 * HOUR });
+  check('idle: a pause between orders is kept',
+    sessionForStats(market, [T + HOUR, T + 12 * HOUR], T + 30 * HOUR) === market, true);
+  // Still open, last order at 1:00, read the next day at 30:00: 1.5 h, and
+  // the status is still active — it is the till's open session.
+  const open = ses({ status: 'active' });
+  const openStats = sessionForStats(open, [T + HOUR], T + 30 * HOUR);
+  check('idle: an open session left running', [sessionTradingHours(openStats, T + 30 * HOUR), openStats.status],
+    [1.5, 'active']);
+  check('  inside the buffer it is live as usual', sessionForStats(open, [T + HOUR], T + 80 * M) === open, true);
+  // No orders at all, ended at 5:00: half an hour.
+  check('idle: no orders → 30 min from the start', hours(ses({ endedAt: T + 5 * HOUR }), [], T + 30 * HOUR), 0.5);
+  // Paused at 1:10 after an order at 1:00, read at 10:00: the pause in
+  // progress is not idle trading. Trading stopped at 1:10 — unchanged.
+  const pausing = ses({ status: 'paused', pausedAt: T + 70 * M });
+  check('idle: a pause in progress is not idle', sessionForStats(pausing, [T + HOUR], T + 10 * HOUR) === pausing, true);
+  // sessionsForStats groups by session id, voids included.
+  const many = sessionsForStats([forgot, { ...closed, id: 'j' }], [
+    order({ id: 'v', sessionId: 'i', timestamp: T + 2 * HOUR, voidedAt: T + 2 * HOUR }),
+    order({ id: 'w', sessionId: 'j', timestamp: T + 230 * M }),
+  ], T + 30 * HOUR);
+  check('idle: by session, a void counts as activity', many.map(s => s.endedAt), [T + 150 * M, T + 4 * HOUR]);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);

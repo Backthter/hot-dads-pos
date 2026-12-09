@@ -1790,3 +1790,41 @@ record of cancellations; `OPEN.md` carries it.
 **Rejected:** *Mean sales* — under-preps exactly the items that sell out, and the
 check asserts against it. *Per-event par levels and planned-service multipliers*
 — the owner wants stock simple (D6). *A chart* — the output is taken shopping.
+
+---
+
+## ADR-037 — A session left running is read as ended 30 minutes after its last order
+
+**Status:** accepted · 2026-12 · Owner's direction 2026-12-10 · Between 1E and Phase 2
+
+**Context:** Sessions get forgotten. The stall packs up, nobody presses *End*,
+and the session is ended the next morning or is still open days later. Read as
+stored, that evening traded for fourteen hours: revenue per trading hour is a
+fraction of the truth, its pace curve (ADR-035) is mostly a flat tail that drags
+every projection drawn from it, and its span swallows the next morning's stock
+movements into its food cost.
+
+**Decision:** `sessionForStats` / `sessionsForStats` in `lib/sessions.ts`. If no
+order was taken in the last **30 minutes** before a session's end — its
+`endedAt`, else the start of a pause in progress, else now — analytics reads it
+as having ended 30 minutes after its last order (its start, if it has none).
+Voided orders count as activity. Paused time after the cut is dropped, placed
+with the same gap folding as the pace curves (`tradingOffsets`, moved to
+`lib/sessions.ts`), so a forgotten overnight pause in the tail does not eat the
+hours before it.
+
+**For statistics only.** Nothing is saved and the session is not ended: its
+status stays as stored, so a forgotten session is still the open one on the till
+and still shows its full clock in the session bar — which is the prompt to close
+it. `AnalyticsView` derives its `sessions` from the stored ones once, and every
+figure, the scope, the event spans, the pace panel and the export read those;
+the cost panel, which can write, is handed the stored sessions.
+
+**Provisional while open.** A quiet spell longer than the buffer stops a live
+session's clock; the next order restarts it where it was. This sits inside
+`01-DOMAIN.md`'s *quiet hours count* rule — a quiet hour between orders still
+counts — and only trims the tail after the last one.
+
+**Rejected:** *Ending the session automatically* — changes stored data, and a
+quiet market hour would close the till's session under the cashier. *A per-stall
+setting for the buffer* — take less; 30 minutes until it proves wrong.
