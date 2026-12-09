@@ -105,6 +105,7 @@ export const HINT = {
   salesTax: 'Adds tax on top of the discounted price. Each order remembers the rate it was sold at, so changing this never rewrites the past.',
   discountPin: 'Ask for the manager PIN before any discount can be applied.',
   lightMode: 'A light theme, for working in bright daylight.',
+  look: 'Darker takes the page to near-black, puts panels a clear step above it and sinks fields below it. Current is how it has always looked. The dark theme only — with Light mode on, this does nothing.',
   displayScale: 'Sizes the whole program, including how big everything is to press. Bigger is easier to hit but fits less on screen.',
   fullscreen: 'Fill the whole screen and hide the window bar.',
   changeCredentials: 'Change the username and password used to sign in.',

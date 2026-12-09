@@ -15,6 +15,7 @@ import {
   Button, DANGER, ELEVATION, HINT, IconButton, NumberStepper, Panel, ScreenHeading,
   SegmentedControl, Select, SettingRow, TextInput, Toggle, Tooltip, alpha, useSection, useToast,
   DURATION, EASE, GLIDE, SUCCESS, capitalizeFirst, measure, pointerPoint, useReducedMotion,
+  type Look,
 } from '../ui';
 import { isDealItem, isSystemCategory, reorder, soldSeparately } from '../lib/menu';
 import { itemsWithoutRecipe, unitCostFor } from '../lib/inventory';
@@ -66,6 +67,8 @@ export interface SettingsViewProps {
 
   lightMode: boolean;
   onLightMode: (value: boolean) => void;
+  look: Look;
+  onLook: (value: Look) => void;
   uiScale: number;
   onUiScale: (value: number) => void;
   fullscreen: boolean;
@@ -1039,6 +1042,11 @@ function OrderSettings({
 
 /* ----------------------------------------------------------------- program */
 
+const LOOK_OPTIONS: { value: Look; label: string }[] = [
+  { value: 'current', label: 'Current' },
+  { value: 'darker', label: 'Darker' },
+];
+
 const SCALE_OPTIONS = [
   { value: 1, label: 'Compact' },
   { value: 1.12, label: 'Default' },
@@ -1047,7 +1055,7 @@ const SCALE_OPTIONS = [
 ];
 
 function ProgramSettings({
-  lightMode, onLightMode, uiScale, onUiScale, fullscreen, onFullscreen,
+  lightMode, onLightMode, look, onLook, uiScale, onUiScale, fullscreen, onFullscreen,
   autoPrint, onAutoPrint, printerName, onPrinterName, onTestPrint, onWipe, onRevenuePinChanged,
 }: SettingsViewProps) {
   const toast = useToast();
@@ -1065,6 +1073,18 @@ function ProgramSettings({
         title="Light mode"
         description={HINT.lightMode}
         control={<Toggle checked={lightMode} onChange={onLightMode} label="Light mode" />}
+      />
+
+      <SettingRow
+        title="Look"
+        description={HINT.look}
+        control={
+          <SegmentedControl
+            value={look}
+            options={LOOK_OPTIONS}
+            onChange={onLook}
+          />
+        }
       />
 
       <SettingRow

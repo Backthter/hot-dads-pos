@@ -136,6 +136,31 @@ export const STATUS_COLOR = {
 /** Chart series, ordered so the first four stay apart at a glance. */
 export const SERIES = ['#8B5CD6', '#76DFDA', '#FE9A00', '#63D07F', '#F9624E', '#8AB4F8', '#E87722', '#3F6FC4'];
 
+/* -------------------------------------------------------------------- looks */
+
+/**
+ * The dark theme's two looks (Phase 7, ADR-043). *Darker* is tried behind a
+ * switch in Settings before the owner commits to it, so **Current** — the
+ * palette as it was — stays the default.
+ *
+ * The values themselves live in `styles/index.css`, beside every other
+ * `--app-*` variable, under the class below on `<html>`; switching is a class
+ * toggle, so every panel reading a variable changes at once, without a reload.
+ */
+export type Look = 'current' | 'darker';
+export const DEFAULT_LOOK: Look = 'current';
+/** The class on `<html>` that applies the Darker surfaces. */
+export const LOOK_CLASS = 'look-darker';
+
+/**
+ * A stored look, or `null` for anything else. An absent or unrecognised row
+ * leaves the default alone rather than guessing — a typo in `app_state` must
+ * not switch the shop's look.
+ */
+export function parseLook(stored: string | null): Look | null {
+  return stored === 'current' || stored === 'darker' ? stored : null;
+}
+
 /* -------------------------------------------------------------------- shape */
 
 export const RADIUS = {

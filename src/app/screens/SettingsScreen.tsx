@@ -60,6 +60,8 @@ export function SettingsScreen({
       onDiscountRequiresPin={value => settings.actions.recordSetting('Changed whether discounts need a PIN', settings.state.discountRequiresPin, value, settings.actions.setDiscountRequiresPin)}
       lightMode={settings.state.lightMode}
       onLightMode={value => settings.actions.recordSetting(value ? 'Switched to light mode' : 'Switched to dark mode', settings.state.lightMode, value, settings.actions.setLightMode)}
+      look={settings.state.look}
+      onLook={value => settings.actions.recordSetting(value === 'darker' ? 'Switched to the darker look' : 'Switched to the current look', settings.state.look, value, settings.actions.setLook)}
       uiScale={settings.state.uiScale}
       onUiScale={value => settings.actions.recordSetting('Changed the display scale', settings.state.uiScale, value, settings.actions.setUiScale)}
       fullscreen={settings.state.fullscreen}

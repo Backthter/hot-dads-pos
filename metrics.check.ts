@@ -56,7 +56,9 @@ import { recipeOrder } from './src/app/inventory/AssignScreen';
 import { inventoryCaption, ordersCaption } from './src/app/components/HomeScreen';
 import * as XLSX from 'xlsx';
 import { readFileSync } from 'node:fs';
-import { contrastRatio, readableOn } from './src/app/ui/tokens';
+import {
+  DEFAULT_LOOK, LOOK_CLASS, contrastRatio, parseLook, readableOn,
+} from './src/app/ui/tokens';
 import { buildSalesReportWorkbook, buildSummaryWorkbook } from './src/app/analytics/workbook';
 import { RUPEE_FORMAT, salesReportSheets, type SalesReportInput } from './src/app/analytics/salesReport';
 import { takeOffRefusal } from './src/app/inventory/ItemSheet';
@@ -3327,8 +3329,10 @@ console.log('\nIdle cutoff');
     return vars;
   };
   const current = block(':root');
-  // Darker overrides surfaces only; text comes from :root.
-  const darker = { ...current, ...block('html.look-darker:not(.light)') };
+  // Darker overrides surfaces only; text comes from :root. Read through
+  // LOOK_CLASS, so the class the app toggles and the stylesheet's selector
+  // cannot drift apart without this throwing.
+  const darker = { ...current, ...block(`html.${LOOK_CLASS}:not(.light)`) };
   const r2c = (n: number) => Math.round(n * 100) / 100;
 
   // Luminance by hand (WCAG: c/255, then c/12.92 at or below 0.03928, else
@@ -3374,6 +3378,15 @@ console.log('\nIdle cutoff');
   // Muted is captions, not body text (see OPEN.md).
   check('  muted text on the page is 4.12, which would fail 7:1',
     r2c(contrastRatio(current['--app-text-muted'], current['--app-bg'])), 4.12);
+
+  // The switch (D1): Current until the owner commits.
+  check('look: the default is Current', DEFAULT_LOOK, 'current');
+  check('  a stored darker → Darker', parseLook('darker'), 'darker');
+  check('  a stored current → Current', parseLook('current'), 'current');
+  check('  no row → leave the default', parseLook(null), null);
+  // The wrong answer: an unrecognised row switching the shop's look.
+  check('  an unknown row ("Darker", "blue") → leave the default',
+    [parseLook('Darker'), parseLook('blue')], [null, null]);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
