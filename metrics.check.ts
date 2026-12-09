@@ -16,6 +16,8 @@ import {
   breakEvenEta, comparableSessions, paceCurve, paceCurves, projectSession, sessionsLike, shareAt,
   tradingOffsets,
 } from './src/app/analytics/forecast';
+import type { Projection } from './src/app/analytics/forecast';
+import { describeBasis, describePace } from './src/app/analytics/tabs/PacePanel';
 import { buildMovement, effectiveMovements, postMovements } from './src/app/lib/inventory';
 import {
   allEvents, costEntryIsCoherent, costsFiledAgainstEvent, costsForEvent, describeCostItems,
@@ -2688,6 +2690,42 @@ console.log('\nPace');
     // Rs 700 needs share 1.17 — more than a whole day.
     check('  more than the curve ever reaches', breakEvenEta(p, 700), { kind: 'unlikely' });
   }
+}
+
+/* -------------------------------------------- the pace panel (1E, Task 3) */
+// The prompt's own example, as a projection: Rs 14,200 at 2h 40m (160 min),
+// the p50 curve 61% done, p25 Rs 20,000, p75 Rs 26,500, break-even Rs 18,400
+// crossing at a wall-clock instant the stub prints as "4:40 pm".
+console.log('\nPace panel');
+{
+  const projected: Projection = {
+    kind: 'projected', basis: { kind: 'weekday', day: 6 }, comparables: 8,
+    revenueSoFar: 14200, elapsedMs: 160 * 60_000, shareSoFar: 0.61,
+    p25: 20000, p50: 23000, p75: 26500, medianShares: [],
+  };
+  const clock = () => '4:40 pm';
+  const at = { kind: 'at' as const, tradingMs: 200 * 60_000 };
+  check('pace panel: the prompt\'s sentence', describePace(
+    { projection: projected, breakEven: { revenue: 18400, eta: at }, crossingAt: T }, clock),
+  ['Rs 14,200 so far, 2h 40m in.', 'Similar sessions were 61% done at this point.',
+    'Projected Rs 20,000 – 26,500.', 'Break-even Rs 18,400 — likely passed around 4:40 pm.']);
+  // A range, never a point: the p50 (Rs 23,000) is not what it says.
+  check('  wrong answer (a point) is not it', describePace(
+    { projection: projected, breakEven: null, crossingAt: null }, clock).some(l => l.includes('23,000')), false);
+  // Break-even blocked: the sentence is left out, not filled with a dash.
+  check('pace panel: blocked break-even is omitted', describePace(
+    { projection: projected, breakEven: null, crossingAt: null }, clock).length, 3);
+  // Paused: 200 − 160 = 40 minutes of trading still to go, no clock time.
+  check('pace panel: paused says trading time', describePace(
+    { projection: projected, breakEven: { revenue: 18400, eta: at }, crossingAt: null }, clock)[3],
+  'Break-even Rs 18,400 — likely passed after about 40m more trading.');
+  check('pace panel: fewer than five', describePace(
+    { projection: { kind: 'tooFew', have: 1 }, breakEven: null, crossingAt: null }, clock),
+  ['Need 5 similar sessions to project — have 1.']);
+  check('pace panel: basis in words', [
+    describeBasis({ kind: 'weekday', day: 6 }, 8), describeBasis({ kind: 'event', eventId: 'x' }, 5),
+    describeBasis({ kind: 'all' }, 8)],
+  ['8 recent Saturdays', '5 earlier days of this event', '8 recent sessions']);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
