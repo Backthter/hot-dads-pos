@@ -1,11 +1,37 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, Plus, Settings2, X } from 'lucide-react';
+import { Check, ChevronRight, Minus, Plus, Search, Settings2, X } from 'lucide-react';
 import { StockIcon } from './icons';
 import { ACCENT, DANGER, GhostButton, PrimaryButton, ScreenHeader } from './InventoryUI';
-import { Select, TextInput, alpha, useSection } from '../ui';
+import { StockPicker } from './StockPicker';
+import { Select, TextInput, WARNING, alpha, useSection } from '../ui';
 import { estimateProduct, formatQuantityLabel, toBase, UNIT_CHOICES, familyOf } from '../lib/inventory';
 import type { MenuItem, MenuItemStockAssignment, StockItem } from '../types';
+
+/**
+ * The Recipes grid's order: items with no recipe first, then alphabetical.
+ *
+ * An item with no recipe is never blocked by stock and costs nothing it can
+ * name, so it is the one that needs attention — at the top, with a badge, not
+ * somewhere in the middle of an alphabet (D7). Deals are absent: their
+ * requirements come from what they contain. Pure, so the order can be checked.
+ */
+export function recipeOrder(
+  menuItems: MenuItem[],
+  assignments: MenuItemStockAssignment[],
+): MenuItem[] {
+  const hasRecipe = new Set(assignments.map(a => a.menuItemId));
+  return menuItems
+    .filter(mi => !(mi.dealItems && mi.dealItems.length > 0))
+    .sort((a, b) => {
+      const ra = hasRecipe.has(a.id) ? 1 : 0;
+      const rb = hasRecipe.has(b.id) ? 1 : 0;
+      return ra - rb || a.name.localeCompare(b.name);
+    });
+}
+
+/** Grids longer than this get a search field. */
+const SEARCH_AFTER = 12;
 
 interface AssignScreenProps {
   menuItems: MenuItem[];
@@ -31,12 +57,16 @@ export function AssignScreen({
   menuItems, stockItems, assignments, onSave, onDetailChange, openOn, onOpened,
 }: AssignScreenProps) {
   const [selected, setSelected] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
   const theme = useSection();
 
   const assignable = useMemo(
-    () => menuItems.filter(mi => !(mi.dealItems && mi.dealItems.length > 0)),
-    [menuItems],
+    () => recipeOrder(menuItems, assignments),
+    [menuItems, assignments],
   );
+  const shown = query.trim() === ''
+    ? assignable
+    : assignable.filter(mi => mi.name.toLowerCase().includes(query.trim().toLowerCase()));
 
   const item = assignable.find(mi => mi.id === selected) ?? null;
 
@@ -75,10 +105,21 @@ export function AssignScreen({
   return (
     <div className="flex flex-col h-full">
       <ScreenHeader
-        title="Assign stock"
-        subtitle="How much of each ingredient one of these uses up. A deal works it out from the items inside it."
+        title="Recipes"
+        subtitle="What one of each menu item uses from the shelf."
         icon={<Settings2 size={22} />}
       />
+      {assignable.length > SEARCH_AFTER && (
+        <div className="relative mb-[12px] max-w-[420px]">
+          <Search size={16} className="absolute left-[12px] top-1/2 -translate-y-1/2 text-[var(--app-text-muted)]" />
+          <input
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="Find a menu item"
+            className="w-full h-[42px] pl-[36px] pr-[12px] rounded-[11px] bg-[var(--app-surface)] border border-[var(--app-border)] text-[var(--app-text)] text-[15px] focus:outline-none"
+          />
+        </div>
+      )}
       {/*
         Same column width, same tile height and the same hover as the shelf
         grid one tab across. These were narrower and shorter and lit amber on
@@ -89,7 +130,7 @@ export function AssignScreen({
         className="grid gap-[10px] overflow-auto flex-1 content-start"
         style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(196px, 1fr))' }}
       >
-        {assignable.map(mi => {
+        {shown.map(mi => {
           const rows = assignments.filter(a => a.menuItemId === mi.id);
           const est = estimateProduct(mi, menuItems, assignments, stockItems);
           return (
@@ -106,7 +147,7 @@ export function AssignScreen({
         })}
         {assignable.length === 0 && (
           <p className="text-[var(--app-text-muted)] text-[13px] col-span-full">
-            Nothing on the menu to assign stock to yet.
+            Nothing on the menu needs a recipe yet.
           </p>
         )}
       </div>
@@ -154,7 +195,13 @@ function AssignTile({
     >
       <span className="text-[var(--app-text)] text-[17px] font-semibold truncate w-full">{name}</span>
       {rowCount === 0 ? (
-        <span className="text-[var(--app-text-muted)] text-[14px]">No stock assigned</span>
+        <span
+          className="self-start px-[8px] py-[2px] rounded-full text-[12px] font-bold"
+          style={{ color: WARNING, background: alpha(WARNING, 0.14), border: `1px solid ${alpha(WARNING, 0.5)}` }}
+          data-no-recipe={id}
+        >
+          No recipe
+        </span>
       ) : (
         <>
           <span className="text-[var(--app-text-secondary)] text-[14px]">
@@ -201,14 +248,42 @@ function AssignDetail({
   ];
   const estimate = estimateProduct(menuItem, menuItems, previewAssignments, stockItems);
 
-  const unused = stockItems.filter(s => !rows.some(r => r.stockItemId === s.id));
   const [saved, setSaved] = useState(false);
   useEffect(() => { setSaved(false); }, [rows]);
 
-  const addRow = () => {
-    const next = unused[0];
-    setRows(r => [...r, { stockItemId: next?.id ?? '', quantity: '', unit: next?.unit ?? 'pcs' }]);
+  /**
+   * The picker, open for a new row (`index: null`) or to swap one.
+   *
+   * A row is only ever made by choosing its ingredient. The old *Assign new
+   * stock item* pre-picked the first unused item, so a row could appear holding
+   * something nobody chose — and saved with a quantity, it went into the recipe.
+   */
+  const [picking, setPicking] = useState<{ index: number | null } | null>(null);
+  const taken = useMemo(() => new Set(rows.map(r => r.stockItemId)), [rows]);
+  const focusRow = useRef<number | null>(null);
+
+  const pick = (stockItemId: string) => {
+    const stock = stockItems.find(s => s.id === stockItemId);
+    const unit = stock?.unit ?? 'pcs';
+    if (picking?.index !== null && picking?.index !== undefined) {
+      const at = picking.index;
+      setRows(rs => rs.map((r, i) => (i === at ? { ...r, stockItemId, unit } : r)));
+      return;
+    }
+    // A count starts at one; a weight has no sensible default, so it starts
+    // empty with the field focused.
+    const counted = familyOf(unit) === 'count';
+    focusRow.current = counted ? null : rows.length;
+    setRows(rs => [...rs, { stockItemId, quantity: counted ? '1' : '', unit }]);
   };
+
+  /** − and + move by one piece, or by 10 g / 10 ml. */
+  const step = (index: number, direction: 1 | -1) => setRows(rs => rs.map((r, i) => {
+    if (i !== index) return r;
+    const by = familyOf(r.unit) === 'count' ? 1 : (r.unit === 'kg' || r.unit === 'L' ? 0.01 : 10);
+    const next = Math.max(0, (parseFloat(r.quantity) || 0) + direction * by);
+    return { ...r, quantity: String(Math.round(next * 1000) / 1000) };
+  }));
 
   return (
     <div className="flex flex-col h-full">
@@ -241,49 +316,55 @@ function AssignDetail({
                   className="flex items-center gap-[12px] rounded-[14px] border border-[var(--app-border)] bg-[var(--app-bg-darker)] px-[15px] py-[11px] w-full max-w-[680px]"
                   data-assign-row={index}
                 >
-                  {stock && <StockIcon id={stock.iconId} size={23} color={ACCENT} />}
-                  {/* The last two native selects in the app, brought onto the
-                      shared dropdown so this screen stops being the one place
-                      that shows the operating system's own menu. */}
-                  <div className="min-w-[196px]">
-                    <Select
-                      value={row.stockItemId}
-                      placeholder="Choose stock item…"
-                      onChange={value => {
-                        const nextStock = stockItems.find(s => s.id === value);
-                        setRows(rs => rs.map((r, i) =>
-                          i === index ? { ...r, stockItemId: value, unit: nextStock?.unit ?? r.unit } : r));
-                      }}
-                      options={stockItems.map(s => ({ value: s.id, label: s.name }))}
-                    />
-                  </div>
+                  {/* The ingredient is a button: tapping it opens the shelf grid
+                      to swap it. A dropdown here closed when its list scrolled,
+                      and could not show the shelf the way the shelf looks. */}
+                  <button
+                    type="button"
+                    onClick={() => setPicking({ index })}
+                    className="flex items-center gap-[9px] min-w-[196px] min-h-[44px] rounded-[10px] px-[8px] text-left hover:bg-[var(--app-surface)]"
+                    data-assign-ingredient={row.stockItemId}
+                  >
+                    {stock && <StockIcon id={stock.iconId} size={23} color={ACCENT} />}
+                    <span className="text-[var(--app-text)] text-[16px] font-semibold truncate">
+                      {stock?.name ?? 'Removed item'}
+                    </span>
+                    <ChevronRight size={16} className="text-[var(--app-text-muted)] shrink-0 ml-auto" />
+                  </button>
 
                   <span className="text-[var(--app-text-muted)] text-[14px]">per item</span>
 
-                  {/* The last bare input in the section. It was a different
-                      height from the dropdowns either side of it and had no
-                      focus ring at all, so the row stepped up and down as the
-                      eye crossed it. */}
-                  <div className="w-[108px]">
-                    <TextInput
-                      value={row.quantity}
-                      onChange={e => setRows(rs => rs.map((r, i) =>
-                        i === index ? { ...r, quantity: e.target.value.replace(/[^\d.]/g, '') } : r))}
-                      placeholder="0"
-                      inputMode="decimal"
-                      className="text-[17px] font-semibold tabular-nums text-right"
-                    />
-                  </div>
+                  <span className="flex items-center gap-[6px]">
+                    <StepperButton label="Less" onPress={() => step(index, -1)} icon={<Minus size={17} />} />
+                    <div className="w-[96px]">
+                      <TextInput
+                        value={row.quantity}
+                        autoFocus={focusRow.current === index}
+                        onChange={e => setRows(rs => rs.map((r, i) =>
+                          i === index ? { ...r, quantity: e.target.value.replace(/[^\d.]/g, '') } : r))}
+                        placeholder="0"
+                        inputMode="decimal"
+                        className="text-[17px] font-semibold tabular-nums text-right"
+                      />
+                    </div>
+                    <StepperButton label="More" onPress={() => step(index, 1)} icon={<Plus size={17} />} />
+                  </span>
 
-                  <div className="w-[104px]">
-                    <Select
-                      value={row.unit}
-                      onChange={value => setRows(rs => rs.map((r, i) => i === index ? { ...r, unit: value } : r))}
-                      options={UNIT_CHOICES
-                        .filter(u => !stock || familyOf(u) === familyOf(stock.unit))
-                        .map(u => ({ value: u, label: u }))}
-                    />
-                  </div>
+                  {/* A unit choice only where there is one to make: g or kg,
+                      ml or L. A piece is a piece. */}
+                  {stock && familyOf(stock.unit) !== 'count' ? (
+                    <div className="w-[88px]">
+                      <Select
+                        value={row.unit}
+                        onChange={value => setRows(rs => rs.map((r, i) => i === index ? { ...r, unit: value } : r))}
+                        options={UNIT_CHOICES
+                          .filter(u => familyOf(u) === familyOf(stock.unit))
+                          .map(u => ({ value: u, label: u }))}
+                      />
+                    </div>
+                  ) : (
+                    <span className="w-[88px] text-[var(--app-text-secondary)] text-[15px] font-semibold">pcs</span>
+                  )}
 
                   <motion.button
                     whileTap={{ scale: 0.9 }}
@@ -300,8 +381,8 @@ function AssignDetail({
           </AnimatePresence>
 
           <div className="flex items-center gap-[12px] pt-[4px] w-full max-w-[680px]">
-            <GhostButton onClick={addRow}>
-              <Plus size={19} /> Assign new stock item
+            <GhostButton onClick={() => setPicking({ index: null })}>
+              <Plus size={19} /> Add ingredient
             </GhostButton>
 
             {/* Save sits with the rows it saves. In the header's far-right
@@ -324,6 +405,17 @@ function AssignDetail({
             </PrimaryButton>
           </div>
         </div>
+
+        <StockPicker
+          open={picking !== null}
+          stockItems={stockItems}
+          taken={taken}
+          current={picking?.index !== null && picking?.index !== undefined
+            ? rows[picking.index]?.stockItemId
+            : undefined}
+          onPick={pick}
+          onClose={() => setPicking(null)}
+        />
 
         {/* Consequence of what is being edited, right beside it */}
         <div className="w-[300px] shrink-0 flex flex-col gap-[11px]">
@@ -368,5 +460,21 @@ function AssignDetail({
         </div>
       </div>
     </div>
+  );
+}
+
+/** A − or + beside a quantity. 44 px: the stockroom is worked by finger too. */
+function StepperButton({ label, icon, onPress }: { label: string; icon: React.ReactNode; onPress: () => void }) {
+  return (
+    <motion.button
+      type="button"
+      whileTap={{ scale: 0.9 }}
+      aria-label={label}
+      onClick={onPress}
+      className="flex items-center justify-center rounded-[10px] border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-secondary)] shrink-0"
+      style={{ width: 44, height: 44 }}
+    >
+      {icon}
+    </motion.button>
   );
 }

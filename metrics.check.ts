@@ -40,6 +40,7 @@ import {
 import { isDealItem } from './src/app/lib/menu';
 import { formatTicket } from './src/print/printTicket';
 import { pickerOrder } from './src/app/inventory/StockPicker';
+import { recipeOrder } from './src/app/inventory/AssignScreen';
 import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
 import { resolveScope, type Scope } from './src/app/analytics/scope';
@@ -2531,6 +2532,16 @@ const pickTaken = pickerOrder(demoShelf, new Set(['s-bun', 's-cheese']), '').map
 check('picker: taken items go last', pickTaken.slice(-2), ['Burger bun', 'Cheese slice']);
 check('  the rest alphabetical', pickTaken.slice(0, 3), ['Beef patty', 'Chicken fillet', 'Coke can']);
 check('picker: an empty query is the whole shelf', pickerOrder(demoShelf, new Set(), '  ').length, demoShelf.length);
+
+/* ---------------------------------------------------------- the Recipes grid */
+// The demo menu: Water has no recipe (on purpose, for `dataQuality`), so it
+// comes first; the Meal Deal is a deal and is not on the grid at all.
+const recipes = recipeOrder(demoMenu, demoForStock.stockAssignments).map(m => m.name);
+check('recipes: Water (no recipe) before Chicken Burger',
+  recipes.indexOf('Water') < recipes.indexOf('Chicken Burger'), true);
+check('  no-recipe items first', recipes[0], 'Water');
+check('  a deal is not on the grid', recipes.includes('Meal Deal'), false);
+check('  the rest alphabetical', recipes.slice(1, 4), ['Beef Deluxe', 'Chicken Burger', 'Classic Burger']);
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);

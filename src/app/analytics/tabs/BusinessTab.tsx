@@ -381,7 +381,7 @@ function BreakEvenByItem({
             )
             : blocked === BREAK_EVEN_BLOCKED.noBasket
               ? 'You have costs charged per ticket, but no tickets in this period to spread them over. The figure comes back as soon as something sells.'
-              : blocked ?? 'Needs costed items. Assign stock to your menu items so the app knows what each one costs to make.'}
+              : blocked ?? 'Needs costed items. Give your menu items a recipe under Inventory → Recipes so the app knows what each one costs to make.'}
         </p>
         {eventNote}
       </Panel>
