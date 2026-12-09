@@ -33,7 +33,8 @@ import { chargeDetail, kindLabel } from './src/app/analytics/MoneyLedger';
 import { crossingLabel, sessionDay } from './src/app/analytics/tabs/FinanceTable';
 import { presetGroup, undoPartner, visibleStockRows } from './src/app/analytics/StockHistory';
 import { buildDemoSnapshot } from './demo/data';
-import { voidInLists } from './src/app/lib/orders';
+import { addOnsFor, groupLines, lineKey, voidInLists } from './src/app/lib/orders';
+import { isDealItem } from './src/app/lib/menu';
 import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
 import { resolveScope, type Scope } from './src/app/analytics/scope';
@@ -47,7 +48,7 @@ import type {
   CostScope, CostSummary, ItemMargin, ItemPerformance, PopularityTrend, SalesMixEntry,
 } from './src/app/analytics/metrics';
 import type {
-  Category, CostBasis, CostEntry, InventorySnapshot, MenuItem, MenuItemStockAssignment, Order,
+  CartItem, Category, CostBasis, CostEntry, InventorySnapshot, MenuItem, MenuItemStockAssignment, Order,
   OversellEvent, StockItem, StockMovement, TradingEvent, TradingSession,
 } from './src/app/types';
 
@@ -2298,7 +2299,22 @@ check('the crossing carries its session', market.crossing.order?.sessionId, 'sun
 // (UTC+5); elsewhere it reports the mismatch and the row count still holds.
 {
   const NOW = new Date(2026, 11, 9, 15, 0, 0).getTime();
-  const d = buildDemoSnapshot({ now: NOW });
+  const built = buildDemoSnapshot({ now: NOW });
+  // Phase 1F added add-on lines to eight demo tickets, two add-on items and
+  // `patties` to the menu. They are taken back out here, with the add-ons'
+  // value off their tickets, so this still compares the dataset the fingerprint
+  // was taken from rather than retaking it.
+  const d = {
+    ...built,
+    orders: built.orders.map(o => {
+      const extra = o.items.filter(i => i.addOnTo).reduce((s, i) => s + i.price * i.quantity, 0);
+      return extra === 0 ? o : {
+        ...o, items: o.items.filter(i => !i.addOnTo),
+        subtotal: o.subtotal - extra, total: o.total - extra,
+      };
+    }),
+    menuItems: built.menuItems.filter(m => !m.addOn).map(({ patties, ...rest }) => rest),
+  };
   const all = { start: 0, end: Number.MAX_SAFE_INTEGER, label: 'All' };
   const demoMix = salesMix(itemPerformance(d.orders, d.menuItems, all), d.menuItems, d.categories);
   const grouped = eventGroups(d.tradingEvents, d.tradingSessions).filter(g => g.grouped);
@@ -2338,7 +2354,7 @@ const vParked = [
 ];
 const voided = voidInLists(vOrders, vParked, 'o2', T + HOUR);
 check('void: the edit open on the order goes with it', voided.parked.map(s => s.id), ['A']);
-check('  another customer\u2019s cart is untouched', voided.parked[0], vParked[1]);
+check('  another customer\u2019s cart is untouched', voided.parked[0] === vParked[1], true);
 check('void: the order keeps its row, voided', voided.orders.find(o => o.id === 'o2')?.voidedAt, T + HOUR);
 // #03 closes up to #02; the voided one keeps the number it had.
 check('void: the live orders renumber around it', voided.orders.map(o => o.orderNumber), ['01', '02', '02']);
@@ -2361,6 +2377,47 @@ check('  releasing on the ticket is not', isOver({ x: 400, y: 300 }, voidRect), 
 // A ticket at the bottom-left corner: the disc is kept 10 inside the screen.
 const cornered = voidTargetRect({ left: 5, top: 700, width: 225, height: 180 }, { x: 0, y: 0 }, { width: 1440, height: 900 });
 check('  and is kept on screen', [cornered.left, cornered.top], [10, 900 - 10 - 52]);
+
+/* ------------------------------------------------------------ add-ons */
+// The demo menu: Extra cheese is offered on everything (`addOn: {}`); Extra
+// patty only on the Classic and the Deluxe.
+const demoMenu = demoForStock.menuItems;
+const dm = (id: string) => demoMenu.find(m => m.id === id)!;
+const dealTest = (m: MenuItem) => isDealItem(m, demoForStock.categories);
+const offered = (id: string) => addOnsFor(dm(id), demoMenu, dealTest).map(m => m.name);
+check('add-ons: a Classic takes both', offered('m-classic'), ['Extra cheese', 'Extra patty']);
+check('add-ons: a Chicken takes cheese only', offered('m-chicken'), ['Extra cheese']);
+check('add-ons: none on a deal', offered('m-meal'), []);
+check('add-ons: none on an add-on', offered('m-xcheese'), []);
+
+const cartLine = (menuItemId: string, addOnTo?: string): CartItem => ({
+  menuItemId, name: menuItemId, price: 0, quantity: 1, ...(addOnTo ? { addOnTo } : {}),
+});
+// Classic, Coke, cheese→Classic, patty→Classic, cheese→Deluxe (no Deluxe).
+const grouped = groupLines([
+  cartLine('m-classic'), cartLine('m-coke'), cartLine('m-xcheese', 'm-classic'),
+  cartLine('m-xpatty', 'm-classic'), cartLine('m-xcheese', 'm-deluxe'),
+]);
+check('groupLines: each parent with its add-ons, orphans last',
+  grouped.map(g => [g.line.menuItemId, g.line.addOnTo ?? '', g.addOns.map(a => a.menuItemId)]),
+  [['m-classic', '', ['m-xcheese', 'm-xpatty']], ['m-coke', '', []], ['m-xcheese', 'm-deluxe', []]]);
+// The old key was the menu item alone, which would merge these two lines.
+check('lineKey: cheese on a Classic is not cheese on a Deluxe',
+  lineKey(cartLine('m-xcheese', 'm-classic')) === lineKey(cartLine('m-xcheese', 'm-deluxe')), false);
+check('  and a plain line keys as before plus a bar', lineKey(cartLine('m-coke')), 'm-coke|');
+
+// Revenue does not move except by the add-ons themselves. Before Task 2 the
+// demo's all-time net was Rs 400,809. The demo adds three extra patties at
+// Rs 250 and five extra cheeses at Rs 80, all on undiscounted, unvoided
+// tickets: 750 + 400 = 1,150, so Rs 401,959.
+const demoTotals = totalsFor(demoForStock.orders);
+const addOnValue = demoForStock.orders
+  .filter(o => !o.voidedAt)
+  .reduce((sum, o) => sum + o.items.filter(i => i.addOnTo).reduce((s, i) => s + i.price * i.quantity, 0), 0);
+check('demo: the add-on lines are worth Rs 1,150', addOnValue, 1150);
+check('demo: takings rose by exactly that', demoTotals.netRevenue, 400809 + 1150);
+check('demo: an extra patty on a Classic exists',
+  demoForStock.orders.some(o => o.items.some(i => i.menuItemId === 'm-xpatty' && i.addOnTo === 'm-classic')), true);
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);

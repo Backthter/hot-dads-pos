@@ -150,6 +150,60 @@ export function voidInLists(
   };
 }
 
+/* ------------------------------------------------------------------ add-ons */
+
+/**
+ * A cart line's identity: which item, and what it is an add-on to.
+ *
+ * Lines used to be found by `menuItemId` alone, which is one line per item.
+ * With add-ons that is wrong: *Extra cheese* on a Classic and on a Deluxe are
+ * two lines, and a key of `menuItemId` would merge them — the cheese on the
+ * Deluxe silently counted against the Classic (ADR-031).
+ */
+export const lineKey = (l: Pick<CartItem, 'menuItemId' | 'addOnTo'>) =>
+  `${l.menuItemId}|${l.addOnTo ?? ''}`;
+
+/**
+ * Add-ons offered on this item, in menu order. Empty for deals and add-ons.
+ *
+ * `isDeal` is the caller's, so the one deal test in `lib/menu.ts`
+ * (`isDealItem`) stays the only one — it needs the categories, which this file
+ * does not have.
+ */
+export function addOnsFor(
+  item: MenuItem,
+  menu: MenuItem[],
+  isDeal: (m: MenuItem) => boolean,
+): MenuItem[] {
+  if (item.addOn || isDeal(item)) return [];
+  return menu.filter(m => {
+    if (!m.addOn) return false;
+    const offeredOn = m.addOn.for;
+    return !offeredOn || offeredOn.length === 0 || offeredOn.includes(item.id);
+  });
+}
+
+/**
+ * Each parent line followed by its add-ons, for anything that draws a ticket.
+ *
+ * Add-ons whose parent is not on the ticket — the Classic was taken off and the
+ * cheese was not — go last, still carrying `addOnTo`, so a screen can mark them
+ * rather than lose them. Removing a parent removes its add-ons (`withLineRemoved`),
+ * so this is a fallback for edited or legacy carts, not the normal case.
+ */
+export function groupLines(lines: CartItem[]): { line: CartItem; addOns: CartItem[] }[] {
+  const parents = lines.filter(l => !l.addOnTo);
+  const parentIds = new Set(parents.map(l => l.menuItemId));
+  const grouped = parents.map(line => ({
+    line,
+    addOns: lines.filter(l => l.addOnTo === line.menuItemId),
+  }));
+  const orphans = lines
+    .filter(l => l.addOnTo && !parentIds.has(l.addOnTo))
+    .map(line => ({ line, addOns: [] as CartItem[] }));
+  return [...grouped, ...orphans];
+}
+
 /** How many orders count towards the sequence. Voids do not. */
 export function liveOrderCount(orders: Order[]): number {
   return orders.reduce((n, order) => (order.voidedAt ? n : n + 1), 0);

@@ -41,6 +41,27 @@ export interface MenuItem {
    * an override was live stays exactly as it is (invariant 3).
    */
   unitCostOverride?: number;
+  /**
+   * Present when this item is an add-on — extra cheese, an extra patty (ADR-031).
+   *
+   * An add-on is an ordinary menu item on purpose: it has a price, a recipe in
+   * Assign Stock and a frozen `unitCost`, so revenue, costing, stock deduction
+   * and oversell already handle it and nothing in the analytics knows it is
+   * one. `for` lists the item ids it is offered on; absent or empty means every
+   * item that is neither a deal nor an add-on. No add-ons on deals, and none on
+   * add-ons.
+   */
+  addOn?: { for?: string[] };
+  /**
+   * Patties in one of these — 1 single, 2 double (ADR-032).
+   *
+   * Declared, never inferred from the recipe or the name: a recipe can change
+   * its grams without the burger changing size, and a name is a label. Absent
+   * means not a burger. On an add-on it is what the add-on puts on its parent
+   * burger, so *Extra patty* is 1. Deals have none; theirs come from their
+   * components.
+   */
+  patties?: number;
 }
 
 export interface Category {
@@ -75,6 +96,17 @@ export interface CartItem {
   unitCost?: number;
   /** Units the kitchen could not actually make. Demand that exceeded stock. */
   oversoldQuantity?: number;
+  /**
+   * The `menuItemId` of the line this add-on belongs to. Absent on ordinary
+   * lines (ADR-031).
+   *
+   * An add-on is its own line rather than something folded into its parent's
+   * price, so every reader of `price × quantity` stays correct without knowing
+   * add-ons exist. Lines are therefore keyed by `(menuItemId, addOnTo)` — see
+   * `lineKey` — and *Extra cheese* on a Classic and on a Deluxe are two lines.
+   * Its quantity is its own: *2 Classic + 1 Extra cheese* is one cheesy Classic.
+   */
+  addOnTo?: string;
 }
 
 export type OrderStatus = 'preparing' | 'grill' | 'ready' | 'completed' | 'parked';

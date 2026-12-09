@@ -1,5 +1,5 @@
 import type {
-  Category, CostEntry, DealItem, InventorySnapshot, MenuItem, MenuItemStockAssignment,
+  CartItem, Category, CostEntry, DealItem, InventorySnapshot, MenuItem, MenuItemStockAssignment,
   Order, OversellEvent, StockItem, StockMovement, TradingEvent, TradingSession,
 } from '../src/app/types';
 import type { DataSnapshot } from '../src/app/state/core';
@@ -63,9 +63,11 @@ const CATEGORIES: Category[] = [
 ];
 
 const MENU: MenuItem[] = [
-  { id: 'm-classic', name: 'Classic Burger', price: 500, showInOrderMode: true, category: 'Food' },
-  { id: 'm-chicken', name: 'Chicken Burger', price: 600, showInOrderMode: true, category: 'Food' },
-  { id: 'm-deluxe', name: 'Beef Deluxe', price: 750, showInOrderMode: true, category: 'Food' },
+  // `patties` is declared, never inferred (ADR-032): the Deluxe is a double
+  // because it says so, not because its recipe has two patties in it.
+  { id: 'm-classic', name: 'Classic Burger', price: 500, showInOrderMode: true, category: 'Food', patties: 1 },
+  { id: 'm-chicken', name: 'Chicken Burger', price: 600, showInOrderMode: true, category: 'Food', patties: 1 },
+  { id: 'm-deluxe', name: 'Beef Deluxe', price: 750, showInOrderMode: true, category: 'Food', patties: 2 },
   { id: 'm-fries', name: 'Loaded Fries', price: 300, showInOrderMode: true, category: 'Food' },
   { id: 'm-water', name: 'Water', price: 60, showInOrderMode: true, category: 'Drinks' },
   { id: 'm-coke', name: 'Coke', price: 120, showInOrderMode: true, category: 'Drinks' },
@@ -83,6 +85,18 @@ const MENU: MenuItem[] = [
       { menuItemId: 'm-deluxe', name: 'Beef Deluxe', quantity: 2 },
       { menuItemId: 'm-coke', name: 'Coke', quantity: 2 },
     ],
+  },
+  // Add-ons (ADR-031): ordinary menu items flagged as add-ons, each with its own
+  // price and its own recipe, so revenue, cost and stock need nothing new.
+  // Extra cheese is offered on everything that can take one; extra patty only
+  // on the beef burgers.
+  {
+    id: 'm-xcheese', name: 'Extra cheese', price: 80, showInOrderMode: true, category: 'Food',
+    addOn: {},
+  },
+  {
+    id: 'm-xpatty', name: 'Extra patty', price: 250, showInOrderMode: true, category: 'Food',
+    addOn: { for: ['m-classic', 'm-deluxe'] }, patties: 1,
   },
 ];
 
@@ -125,6 +139,8 @@ const RECIPES: MenuItemStockAssignment[] = [
   { menuItemId: 'm-fries', stockItemId: 's-cheese', quantityPerItem: 1 },
   { menuItemId: 'm-coke', stockItemId: 's-coke', quantityPerItem: 1 },
   { menuItemId: 'm-sprite', stockItemId: 's-sprite', quantityPerItem: 1 },
+  { menuItemId: 'm-xcheese', stockItemId: 's-cheese', quantityPerItem: 1 },
+  { menuItemId: 'm-xpatty', stockItemId: 's-patty', quantityPerItem: 1 },
   // Water and Napkins have no recipe on purpose: `dataQuality` flags a menu
   // item with no assignment, and that warning needs something to point at.
 ];
@@ -496,6 +512,8 @@ export function buildDemoSnapshot(options: DemoOptions = {}): DataSnapshot {
   const shelfQueue = [...shelfEvents].sort((a, b) => a.at - b.at);
   const ticketCounters = new Map<string, number>();
   let seq = 0;
+  let addOnPatties = 0;
+  let addOnCheeses = 0;
   let shelfIndex = 0;
 
   const drainShelfUntil = (at: number) => {
@@ -550,7 +568,7 @@ export function buildDemoSnapshot(options: DemoOptions = {}): DataSnapshot {
     // the coverage figure and the "or earlier" crossing caveat visible.
     const costed = p.at >= today - 33 * DAY;
 
-    const items = p.lines.map(line => {
+    const items: CartItem[] = p.lines.map(line => {
       const item = menuOf(line.menuItemId);
       const ingredients = ingredientsOf(line.menuItemId, MENU);
 
@@ -620,6 +638,39 @@ export function buildDemoSnapshot(options: DemoOptions = {}): DataSnapshot {
     // fact worth keeping — and every money figure excludes it (invariant 5).
     const voided = random() < 0.02;
 
+    /*
+     * Add-ons, on a handful of tickets: three extra patties on a Classic and
+     * five extra cheeses, spread through the costed weeks (every ninth ticket
+     * that qualifies). Chosen without drawing from `random`, so every other
+     * ticket in the dataset comes out exactly as it did before add-ons existed,
+     * and only on undiscounted, unvoided tickets — so the takings rise by
+     * exactly 3 × Rs 250 + 5 × Rs 80 = Rs 1,150 and by nothing else.
+     */
+    const addOnLines: CartItem[] = [];
+    if (costed && !discount && !voided && seq % 9 === 0) {
+      const classic = items.find(i => i.menuItemId === 'm-classic');
+      const burger = items.find(i => ['m-classic', 'm-chicken', 'm-deluxe'].includes(i.menuItemId));
+      const extra = classic && addOnPatties < 3
+        ? { item: menuOf('m-xpatty'), parent: classic.menuItemId, stock: 's-patty', counter: 'patty' as const }
+        : burger && addOnCheeses < 5
+          ? { item: menuOf('m-xcheese'), parent: burger.menuItemId, stock: 's-cheese', counter: 'cheese' as const }
+          : null;
+      if (extra) {
+        if (extra.counter === 'patty') addOnPatties += 1; else addOnCheeses += 1;
+        post(p.at, extra.stock, -1, 'sold', { referenceType: 'order', referenceId: orderId });
+        addOnLines.push({
+          menuItemId: extra.item.id,
+          name: extra.item.name,
+          price: extra.item.price,
+          quantity: 1,
+          unitCost: Math.round((unitCost.get(extra.stock) ?? 0) * 100) / 100,
+          addOnTo: extra.parent,
+        });
+      }
+    }
+    items.push(...addOnLines);
+    const addOnValue = addOnLines.reduce((sum, i) => sum + i.price * i.quantity, 0);
+
     orders.push({
       id: orderId,
       seq,
@@ -628,12 +679,12 @@ export function buildDemoSnapshot(options: DemoOptions = {}): DataSnapshot {
       items,
       notes: '',
       status: 'completed',
-      subtotal,
+      subtotal: subtotal + addOnValue,
       ...(discount ? { discount } : {}),
       discountAmount,
       taxRate: 0,
       taxAmount: 0,
-      total: subtotal - discountAmount,
+      total: subtotal + addOnValue - discountAmount,
       timestamp: p.at,
       paid: random() < 0.62 ? 'cash' : 'transfer',
       grilledAt: p.at + Math.round(60_000 + random() * 90_000),
