@@ -157,14 +157,50 @@ async function main() {
   console.log(`Generated: ${describeDemo(data)}`);
 
   setDbDriver(adapter(target));
-  await saveAllData(data);
+
+  /*
+   * A parked cart carrying an add-on, written once and then taken away again.
+   * The demo has no parked carts — an open order would greet whoever opens it —
+   * but `parked_session_cart_items.add_on_to` has to be exercised by something,
+   * or a column missing from that INSERT would not show up until a real till
+   * parked a cheesy Classic. The final save below drops it: `saveAllData`
+   * removes parked sessions that are no longer in state.
+   */
+  const probe = {
+    id: 'demo-probe', label: 'P', notes: '', lastModified: Date.now(),
+    cart: [
+      { menuItemId: 'm-classic', name: 'Classic Burger', price: 500, quantity: 1 },
+      { menuItemId: 'm-xcheese', name: 'Extra cheese', price: 80, quantity: 1, addOnTo: 'm-classic' },
+    ],
+  };
+  await saveAllData({ ...data, parkedSessions: [...data.parkedSessions, probe] });
 
   // Read it back through the app's own loader. A seed that writes without
   // checking is a seed that produces a database the app cannot open, and finds
   // out about it in the one place nobody is watching — startup.
   const back = await loadAllData();
-  setDbDriver(null);
   if (!back) throw new Error('Wrote the database but loadAllData refused it');
+
+  // Phase 1F's four columns, field by field — a row count would not notice a
+  // column that came back empty (ADR-031, ADR-032).
+  const menuBack = new Map(back.menuItems.map(m => [m.id, m]));
+  const addOnLines = (orders: { items: { addOnTo?: string }[] }[]) =>
+    orders.reduce((n, o) => n + o.items.filter(i => i.addOnTo).length, 0);
+  const lost = [
+    ['menu_items.add_on {}', JSON.stringify(menuBack.get('m-xcheese')?.addOn), '{}'],
+    ['menu_items.add_on for', JSON.stringify(menuBack.get('m-xpatty')?.addOn), JSON.stringify({ for: ['m-classic', 'm-deluxe'] })],
+    ['menu_items.patties', menuBack.get('m-deluxe')?.patties, 2],
+    // Not a burger reads as absent, never as 0.
+    ['menu_items.patties absent', menuBack.get('m-water')?.patties, undefined],
+    ['order_items.add_on_to', addOnLines(back.orders), addOnLines(data.orders)],
+    ['parked_session_cart_items.add_on_to',
+      back.parkedSessions.find(s => s.id === probe.id)?.cart.find(i => i.addOnTo)?.addOnTo, 'm-classic'],
+  ].filter(([, got, want]) => got !== want);
+  if (lost.length > 0) {
+    throw new Error(`Round trip changed: ${lost.map(l => `${l[0]} ${String(l[1])} ≠ ${String(l[2])}`).join(', ')}`);
+  }
+  await saveAllData(data);
+  setDbDriver(null);
 
   const mismatch = [
     ['orders', back.orders.length, data.orders.length],
@@ -178,7 +214,7 @@ async function main() {
   if (mismatch.length > 0) {
     throw new Error(`Round trip lost rows: ${mismatch.map(m => `${m[0]} ${m[1]}/${m[2]}`).join(', ')}`);
   }
-  console.log('Round trip through loadAllData: every row came back.');
+  console.log('Round trip through loadAllData: every row came back, add-ons and patties included.');
 
   report(data);
 
@@ -257,6 +293,8 @@ function report(data: DataSnapshot) {
     : `blocked: ${crossing.blocked}`);
   line('Oversells recorded', String(data.oversellEvents.length));
   line('Voided orders', String(totals.voided));
+  const withAddOn = data.orders.filter(o => o.items.some(i => i.addOnTo)).length;
+  line('Orders with an add-on', String(withAddOn));
   line('Reversed movements', String(data.stockMovements.filter(m => m.reversed).length));
   line('Below their threshold',
     `${data.stockItems.filter(s => s.quantity <= s.lowStockThreshold).length} stock items`);
@@ -270,6 +308,7 @@ function report(data: DataSnapshot) {
   if (ledger.unpriced === 0) missing.push('an unpriced delivery');
   if (data.oversellEvents.length === 0) missing.push('an oversell');
   if (totals.voided === 0) missing.push('a voided order');
+  if (withAddOn === 0) missing.push('an order with an add-on');
   if (totals.costCoverage >= 1) missing.push('an uncosted line');
   if (profit <= 0) missing.push('a shop that makes money');
   if (ledger.moneyIn - ledger.moneyOut >= profit) missing.push('cash and profit disagreeing');

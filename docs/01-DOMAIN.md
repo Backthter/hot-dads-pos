@@ -52,6 +52,48 @@ the board, the ingredients go back, and every money figure excludes it.
 
 ---
 
+## Add-on
+
+`MenuItem.addOn` · `CartItem.addOnTo` · `lineKey`, `addOnsFor`, `groupLines`,
+`withLineAdded`, `withLineRemoved` in `src/app/lib/orders.ts`
+
+An extra that goes on something else — extra cheese, an extra patty. **It is an
+ordinary menu item, flagged** (ADR-031): its own price, its own recipe in Assign
+Stock, so revenue, costing, stock and oversell need nothing new and nothing in
+the analytics knows it is one. It appears as its own row wherever items are
+listed — Business, Bought together, the orders explorer, the export.
+
+- **Offered on** — `addOn.for`, a list of menu item ids. Absent or empty means
+  every item that is neither a deal nor an add-on. Never on a deal, never on an
+  add-on.
+- **Sold as its own line**, attached to its parent by `addOnTo` (the parent
+  line's `menuItemId`). A line is identified by `lineKey` = item + parent, so the
+  same cheese on a Classic and on a Deluxe is two lines. Its quantity is its own:
+  *2 Classic + 1 Extra cheese* is one cheesy Classic, and the ticket cannot say
+  which (`OPEN.md`).
+- Taking a parent line to zero takes its add-ons with it, in the same undo step;
+  taking it from 2 to 1 does not.
+- Not on the item grid. Tapping a burger's line in the cart shows a chip per
+  add-on on offer. The ticket, the printout and the cart draw add-ons under their
+  burger through `groupLines`.
+
+## Patties, and the tally
+
+`MenuItem.patties` · `ticketTally`, `sumTallies`, `describeTally` in
+`src/app/lib/orders.ts`
+
+**Patties** is how many patties are in one of an item — declared in Settings,
+never inferred (ADR-032). Absent is not a burger. An add-on can carry it.
+
+**The tally** is what the grill has to make: items (deals expanded, add-ons not
+counted), burgers, and burgers by size. An add-on's patties land on its parent's
+burgers one burger at a time. Shown under each ticket, in each board section's
+header, and above the pay buttons in Order Mode — `7 items · 3 burgers — 1
+single, 2 double`. It reads the **current** menu: a kitchen display, not a
+historical figure, so it is never stored.
+
+---
+
 ## Cart item
 
 `CartItem` · `src/app/types.ts` · table `order_items`

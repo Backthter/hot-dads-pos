@@ -20,6 +20,10 @@ export const menuItems = sqliteTable("menu_items", {
   showInOrderMode: integer("show_in_order_mode").notNull().default(1),
   category: text("category").notNull().default(""),
   dealItems: text("deal_items").default("[]"),
+  /** JSON. NULL: not an add-on. '{}': an add-on offered on everything (ADR-031). */
+  addOn: text("add_on"),
+  /** NULL: not a burger. Never 0 (ADR-032). */
+  patties: integer("patties"),
 });
 
 export const categoryTable = sqliteTable("app_categories", {
@@ -161,6 +165,8 @@ export const orderItems = sqliteTable("order_items", {
   /** Ingredient cost of one, frozen at the moment of sale. NULL ≠ zero. */
   unitCost: real("unit_cost"),
   oversoldQuantity: real("oversold_quantity").notNull().default(0),
+  /** The parent line's menu item id, on an add-on line. NULL otherwise. */
+  addOnTo: text("add_on_to"),
 });
 
 export const parkedSessions = sqliteTable("parked_sessions", {
@@ -181,6 +187,7 @@ export const parkedSessionCartItems = sqliteTable("parked_session_cart_items", {
   price: real("price").notNull().default(0),
   quantity: integer("quantity").notNull().default(1),
   dealItems: text("deal_items").default("[]"),
+  addOnTo: text("add_on_to"),
 });
 
 export const stockItems = sqliteTable("stock_items", {

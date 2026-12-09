@@ -7,8 +7,11 @@ import {
   computeTotals,
   formatOrderNumber,
   newOrderId,
-  renumberOrders,
   liveOrderCount,
+  lineKey,
+  voidInLists,
+  withLineAdded,
+  withLineRemoved,
 } from '../lib/orders';
 import type { StateCore } from './core';
 import type { StockChange } from './useStock';
@@ -85,9 +88,12 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [cashReceived, setCashReceived] = useState('');
 
-  /** Set while a sold-out item is waiting for "add anyway" or "cancel". */
+  /**
+   * Set while a sold-out item is waiting for "add anyway" or "cancel".
+   * `addOnTo` is carried so an add-on added anyway lands on its burger.
+   */
   const [soldOutPrompt, setSoldOutPrompt] = useState<
-    { menuItem: MenuItem; estimate: ProductEstimate } | null
+    { menuItem: MenuItem; estimate: ProductEstimate; addOnTo?: string } | null
   >(null);
   /** Low-stock names the user has already acknowledged in Order Mode. */
   const [dismissedLowStock, setDismissedLowStock] = useState<string>('');
@@ -193,30 +199,18 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
     }, 0);
   }, [snapshot, history]);
 
-  const addToCartUnchecked = useCallback((menuItem: MenuItem) => {
+  /**
+   * One more of an item, on its own line or — with `addOnTo` — on the burger
+   * it is an add-on to. Lines are matched by `lineKey`, never by the menu item
+   * alone (ADR-031).
+   */
+  const addToCartUnchecked = useCallback((menuItem: MenuItem, addOnTo?: string) => {
     const before = snapshot.current.parkedSessions;
     const sessionId = ensureActiveSession();
-    updateSessionById(sessionId, session => {
-      const existing = session.cart.find(item => item.menuItemId === menuItem.id);
-      if (existing) {
-        return {
-          ...session,
-          cart: session.cart.map(item =>
-            item.menuItemId === menuItem.id ? { ...item, quantity: item.quantity + 1 } : item
-          )
-        };
-      }
-      return {
-        ...session,
-        cart: [...session.cart, {
-          menuItemId: menuItem.id,
-          name: menuItem.name,
-          price: menuItem.price,
-          quantity: 1,
-          dealItems: menuItem.dealItems
-        }]
-      };
-    });
+    updateSessionById(sessionId, session => ({
+      ...session,
+      cart: withLineAdded(session.cart, menuItem, addOnTo),
+    }));
     recordCart(`Added ${menuItem.name} to the order`, before);
   }, [snapshot, ensureActiveSession, updateSessionById, recordCart]);
 
@@ -225,35 +219,39 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
    * the shop may well have stock the app does not know about — but it says what
    * ran out so the choice is informed.
    */
-  const addToCart = useCallback((menuItem: MenuItem) => {
+  const addToCart = useCallback((menuItem: MenuItem, addOnTo?: string) => {
     const soldOut = soldOutEstimate(menuItem);
     if (soldOut) {
-      setSoldOutPrompt({ menuItem, estimate: soldOut });
+      setSoldOutPrompt({ menuItem, estimate: soldOut, addOnTo });
       return;
     }
-    addToCartUnchecked(menuItem);
+    addToCartUnchecked(menuItem, addOnTo);
   }, [soldOutEstimate, addToCartUnchecked]);
 
-  const removeFromCart = useCallback((menuItemId: string) => {
+  /**
+   * One fewer on a line. A parent taken to zero takes its add-ons with it, in
+   * the same parked-sessions update and so the same undo entry (D6).
+   */
+  const removeFromCart = useCallback((menuItemId: string, addOnTo?: string) => {
     const before = snapshot.current.parkedSessions;
-    const name = cart.find(i => i.menuItemId === menuItemId)?.name ?? 'an item';
-    updateActiveSession(session => {
-      const existing = session.cart.find(item => item.menuItemId === menuItemId);
-      if (existing && existing.quantity > 1) {
-        return {
-          ...session,
-          cart: session.cart.map(item =>
-            item.menuItemId === menuItemId ? { ...item, quantity: item.quantity - 1 } : item
-          )
-        };
-      }
-      return {
-        ...session,
-        cart: session.cart.filter(item => item.menuItemId !== menuItemId)
-      };
-    });
+    const key = lineKey({ menuItemId, addOnTo });
+    const name = cart.find(i => lineKey(i) === key)?.name ?? 'an item';
+    updateActiveSession(session => ({ ...session, cart: withLineRemoved(session.cart, key) }));
     recordCart(`Took ${name} off the order`, before);
   }, [snapshot, cart, updateActiveSession, recordCart]);
+
+  /**
+   * An add-on onto a burger already in the cart. The same path as any item —
+   * the sold-out prompt, the cart undo entry, and an oversell logged if the
+   * shelf is short — so there is no second way into the cart to keep in step.
+   */
+  const addAddOn = useCallback((parentMenuItemId: string, addOn: MenuItem) => {
+    addToCart(addOn, parentMenuItemId);
+  }, [addToCart]);
+
+  const removeAddOn = useCallback((parentMenuItemId: string, addOnId: string) => {
+    removeFromCart(addOnId, parentMenuItemId);
+  }, [removeFromCart]);
 
   const updateNotes = useCallback((newNotes: string) => {
     // Notes can be typed before any item exists — spin up a session if needed.
@@ -701,25 +699,41 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
    * someone tidied the board, and left the stock ledger holding a deduction
    * whose order no longer existed.
    */
-  const voidOrder = useCallback(async (orderId: string, reason?: string) => {
-    if (pendingDeleteId === orderId) {
-      const target = snapshot.current.orders.find(o => o.id === orderId);
-      if (!target || target.voidedAt) {
-        setPendingDeleteId(null);
-        return;
-      }
+  /**
+   * Voids at once. The hover button's arm-then-confirm lives in `voidOrder`;
+   * the ticket menu and Order Mode call this directly, because a release on the
+   * Void target *is* the confirmation and undo is the safety net (ADR-030).
+   *
+   * Returns the order number it voided, or null when there was nothing to void,
+   * so a caller can name the ticket in its toast.
+   */
+  const commitVoid = useCallback(async (orderId: string, reason?: string): Promise<string | null> => {
+    const target = snapshot.current.orders.find(o => o.id === orderId);
+    if (!target || target.voidedAt) {
+      setPendingDeleteId(null);
+      return null;
+    }
+    {
       const beforeOrders = snapshot.current.orders;
+      const beforeParked = snapshot.current.parkedSessions;
       const beforeCounter = orderCounter;
+      const editSession = beforeParked.find(s => s.editingOrderId === orderId);
 
       returnStockForCart(target.items, target.id, `Void of order #${target.orderNumber}`);
-      const voided: Order = { ...target, voidedAt: Date.now(), voidReason: reason };
-      const remaining = renumberOrders(
-        snapshot.current.orders.map(o => (o.id === orderId ? voided : o))
-      );
+      const { orders: remaining, parked: parkedAfter } = voidInLists(
+        beforeOrders, beforeParked, orderId, Date.now(), reason);
       const nextCounter = liveOrderCount(remaining) + 1;
       setOrders(remaining);
       setOrderCounter(nextCounter);
       setPendingDeleteId(null);
+      // The edit that was open on this order goes with it — see `voidInLists`.
+      // Only touch the parked list when there was one, so a plain void does not
+      // churn every parked cart's identity for nothing.
+      if (editSession) {
+        setParkedSessions(parkedAfter);
+        setActiveSessionId(curr => (curr === editSession.id ? '' : curr));
+        setCashReceived('');
+      }
 
       /**
        * Undoing a void is not simply putting the row back. Voiding gave the
@@ -740,6 +754,12 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
        * its own bookkeeping. Marking them `reversed` would hide a sale that
        * genuinely happened from consumption and food cost.
        */
+      /*
+       * The edit session, when there was one, is restored and removed in this
+       * same entry. Undo without it would put the order back on the board with
+       * no edit open — fine — but redo without it would void the order and
+       * leave a restored edit tab pointing at a ticket that is gone.
+       */
       history.record({
         label: `Voided order #${target.orderNumber}`,
         scope: 'board',
@@ -747,26 +767,38 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
         undo: () => {
           setOrders(beforeOrders);
           setOrderCounter(beforeCounter);
+          if (editSession) setParkedSessions(beforeParked);
           deductStockForCart(target.items, target.id, `Void of #${target.orderNumber} undone`);
         },
         redo: () => {
           setOrders(remaining);
           setOrderCounter(nextCounter);
+          if (editSession) {
+            setParkedSessions(parkedAfter);
+            setActiveSessionId(curr => (curr === editSession.id ? '' : curr));
+          }
           returnStockForCart(target.items, target.id, `Void of order #${target.orderNumber}`);
         },
       });
 
       await saveImmediate({ orders: remaining, orderCounter: nextCounter });
+      return target.orderNumber;
+    }
+  }, [
+    snapshot, orderCounter, returnStockForCart, deductStockForCart, history, saveImmediate,
+  ]);
+
+  /** The hover button: the first press arms, a second within three seconds voids. */
+  const voidOrder = useCallback(async (orderId: string, reason?: string) => {
+    if (pendingDeleteId === orderId) {
+      await commitVoid(orderId, reason);
     } else {
       setPendingDeleteId(orderId);
       setTimeout(() => {
         setPendingDeleteId(curr => (curr === orderId ? null : curr));
       }, VOID_ARM_MS);
     }
-  }, [
-    pendingDeleteId, snapshot, orderCounter, returnStockForCart, deductStockForCart,
-    history, saveImmediate,
-  ]);
+  }, [pendingDeleteId, commitVoid]);
 
   /** Routes a ticket action-menu gesture to the right handler. */
   const handleTicketAction = useCallback((orderId: string, action: TicketAction) => {
@@ -852,6 +884,8 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
       addToCart,
       addToCartUnchecked,
       removeFromCart,
+      addAddOn,
+      removeAddOn,
       updateNotes,
       clearCart,
       applyDiscount,
@@ -874,6 +908,7 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
       moveOrder,
       startEditingOrder,
       voidOrder,
+      commitVoid,
       handleTicketAction,
     },
   };

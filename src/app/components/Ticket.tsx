@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import svgPaths from "../../imports/1440WDefault/svg-0htr32os96";
 import { measure } from '../ui/geometry';
+import { groupLines } from '../lib/orders';
 import { useTicketMenu, type TicketAction } from './TicketActionMenu';
 import type { OrderStatus, CartItem } from '../types';
 
@@ -67,16 +68,27 @@ export function TicketFace({
       )}
 
       <div className="col-1 font-['Francois_One',sans-serif] max-h-[85px] ml-[82.75px] mt-[6px] not-italic relative row-1 text-[17px] text-black tracking-[0.055px] w-[135.762px] overflow-y-auto">
-        {items.map((item, index) => (
+        {/* Grouped, so an add-on sits under the burger it goes on rather than
+            wherever it happened to be added (ADR-031). */}
+        {groupLines(items).map(({ line: item, addOns }, index) => (
           <div key={index}>
             <p className="leading-[16px] mb-0 truncate">
-              x{item.quantity} {item.name}
+              {item.addOnTo ? `+${item.quantity}` : `x${item.quantity}`} {item.name}
             </p>
             {item.dealItems && item.dealItems.length > 0 && (
               <div className="pl-2 text-[12px] text-[#52525c]">
                 {item.dealItems.map((dealItem, idx) => (
                   <p key={idx} className="leading-[14px] mb-0 truncate">
                     • {dealItem.quantity * item.quantity}x {dealItem.name}
+                  </p>
+                ))}
+              </div>
+            )}
+            {addOns.length > 0 && (
+              <div className="pl-2 text-[12px] text-[#52525c]">
+                {addOns.map((addOn, idx) => (
+                  <p key={idx} className="leading-[14px] mb-0 truncate">
+                    +{addOn.quantity} {addOn.name}
                   </p>
                 ))}
               </div>

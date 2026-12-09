@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { BellRing, CheckCircle2, Flame, Inbox } from 'lucide-react';
 import { Ticket } from './Ticket';
 import { type TicketAction } from './TicketActionMenu';
 import { DANGER, HINT, Tooltip, alpha } from '../ui';
-import type { Order, OrderStatus } from '../types';
+import { cachedTicketTally, describeTally, sumTallies } from '../lib/orders';
+import type { MenuItem, Order, OrderStatus } from '../types';
 
 /**
  * One band of the kitchen board: a heading, a count, and the tickets in it.
@@ -53,8 +54,13 @@ const SECTION_CONFIG: Record<string, {
 export function Section({
   title, status, orders, editingOrderIds, capacity, grillIsFull, onEditOrder,
   showDelete = true, pendingDeleteId, onDelete, showTimestamp = false,
-  sticky = false, minimized = false, onExpand, sectionRef, note,
+  sticky = false, minimized = false, onExpand, sectionRef, note, menuItems,
 }: {
+  /**
+   * The current menu, for the burger tally under each ticket and in the
+   * header (ADR-032). Absent, no tally is drawn.
+   */
+  menuItems?: MenuItem[];
   title: string;
   /** A short aside beside the count — what is being filtered, for instance. */
   note?: string;
@@ -82,6 +88,16 @@ export function Section({
   const disabledActions = grillIsFull && status !== 'grill' ? ['grill' as TicketAction] : undefined;
   const atCapacity = capacity !== undefined && orders.length >= capacity;
   const collapsed = sticky && minimized;
+
+  // Per ticket through the cache, so the clock tick that re-renders the board
+  // does not re-walk every recipe; the header is the sum of those.
+  const sectionTally = useMemo(() => {
+    if (!menuItems) return null;
+    const total = sumTallies(orders.map(o => cachedTicketTally(o.items, menuItems)));
+    // Only burgers in the header — "11 burgers — 7 single, 4 double". Items
+    // are what the tickets say; the header is the grill's running order.
+    return total.burgers > 0 ? describeTally({ ...total, items: total.burgers }) : null;
+  }, [orders, menuItems]);
 
   return (
     <div
@@ -120,6 +136,11 @@ export function Section({
         </span>
         {note && (
           <span className="text-[12px] font-medium opacity-80 normal-case">· {note}</span>
+        )}
+        {sectionTally && !collapsed && (
+          <span className="text-[12px] font-semibold normal-case" data-section-tally={status}>
+            · {sectionTally}
+          </span>
         )}
         <span
           aria-hidden
@@ -198,6 +219,16 @@ export function Section({
                     frozen={editingOrderIds?.has(order.id) ?? false}
                     onFrozenPress={() => onEditOrder?.(order.id)}
                   />
+                  {menuItems && (
+                    // One muted line, the ticket's width, truncated rather than
+                    // wrapped so every ticket in a row stays the same height.
+                    <p
+                      className="w-[225px] mt-[4px] text-[11.5px] text-[var(--app-text-muted)] truncate font-['Segoe_UI',sans-serif]"
+                      data-ticket-tally={order.orderNumber}
+                    >
+                      {describeTally(cachedTicketTally(order.items, menuItems))}
+                    </p>
+                  )}
                   {showDelete && onDelete && (
                     <Tooltip label={HINT.voidOrder}>
                       <button

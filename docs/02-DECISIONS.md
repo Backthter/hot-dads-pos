@@ -1529,3 +1529,104 @@ period.
 Finance's table columns, and two surfaces carrying one number is the shape of
 ADR-014. *Counting the uncosted at zero cost* — above. *Leaving uncosted items
 out of the table* — they sold; hiding a row is worse than a `—` in it.
+
+---
+
+## ADR-030 — Void from the ticket menu acts on release; undo is the safety net
+
+**Status:** accepted · 2026-12 · Owner's direction 2026-12-09
+
+**Context:** The board's Void button is `opacity-0 group-hover:opacity-100`, and
+then needs a second tap on the same spot within three seconds. A touchscreen has
+no hover, so on the till the button was invisible, and every other ticket action
+already lived in the press-and-hold menu.
+
+**Decision:**
+
+- The ticket menu gains a **Void disc on the ticket's bottom-left diagonal**, a
+  release target hit-tested as a rectangle and lit while the pointer is over it —
+  what you see is what releasing does, like the four directions. It is **not** a
+  fifth swipe direction and **not** a `TicketAction`: the directions are moves
+  between sections, and `handleTicketAction`'s status map must not gain a key
+  with no status. Delete/Backspace voids while the menu is open.
+- **Releasing on it voids at once.** No confirm step in front, and **no reason
+  recorded** — the owner does not want void reasons. Invariant 6 is met by undo,
+  which already confirms before un-voiding. A toast names the order.
+- `useOrders.voidOrder` is split: `commitVoid` is the confirmed body; the hover
+  button keeps its arm-then-confirm and calls it. The hover button stays for
+  mouse users.
+- **A void takes an open edit with it.** If a parked session is editing the
+  order, `commitVoid` removes it in the same undo entry (`voidInLists`), so undo
+  restores both and redo removes both. Order Mode offers *Void this order* while
+  editing.
+
+**Rejected:** *A confirm dialog before voiding* — a second step for the commonest
+correction at the counter, and the confirm already exists on the undo path where
+it protects against the reflex Ctrl+Z. *A swipe direction* — a sloppy swipe
+would void, and a void is not a place a ticket goes. *A reason picker* — not
+wanted.
+
+---
+
+## ADR-031 — An add-on is a menu item, sold as its own line, attached to its parent
+
+**Status:** accepted · 2026-12 · Owner's direction 2026-12-09
+
+**Context:** There was no way to sell *Classic, extra cheese*: either a separate
+menu item per combination, or a note, which charges nothing and takes no cheese
+off the shelf.
+
+**Decision:** An add-on is an **ordinary `MenuItem` flagged `addOn`**, with its
+own price and its own recipe in Assign Stock. Because it is a menu item, price,
+revenue, the frozen `unitCost`, stock deduction and oversell flow through the
+existing code untouched — **no add-on logic is in `metrics.ts`, `useStock.ts` or
+costing**. It is sold as **its own cart line** with `CartItem.addOnTo` = the
+parent line's `menuItemId`, and lines are keyed by `(menuItemId, addOnTo)`
+(`lineKey`). Its quantity is independent: *2 Classic + 1 Extra cheese* is one
+cheesy Classic. Removing a parent line entirely removes its add-ons in the same
+action; reducing it does not (`withLineRemoved`). No add-ons on deals, none on
+add-ons, and add-ons never appear on the item grid — they are chosen by tapping
+the line they go on. `addOn.for` lists the items it is offered on; absent or
+empty is everything that is neither a deal nor an add-on.
+
+Schema: `menu_items.add_on` (JSON), `order_items.add_on_to`,
+`parked_session_cart_items.add_on_to` — nullable, no default.
+
+**Rejected:** *Add-ons nested inside `CartItem`, their price folded into the
+line.* Every reader of `price × quantity` — `orderMoney` and `itemPerformance`
+in `metrics.ts`, `cartSubtotal` in `orders.ts`, `workbook.ts`,
+`OrdersExplorer.tsx`, the cart — would have had to learn about them, and any one
+missed under-reports revenue silently. The cheese would also have needed its own
+costing and stock path. *A menu item per combination* — the menu the owner was
+trying to get away from.
+
+---
+
+## ADR-032 — `MenuItem.patties` is declared, not inferred; add-on patties go round-robin
+
+**Status:** accepted · 2026-12 · Complements `V1-PERSONAL.md` Phase 3's `grillLoad`
+
+**Context:** *x1 Meal Deal* is two double burgers and *Classic + extra patty* is a
+double. Nothing on the board said so, and nothing added it up.
+
+**Decision:** `MenuItem.patties?: number` — patties in one of these — is
+**declared** in Settings, never read from the recipe or the name: a recipe can
+change its grams without the burger changing size, and a name is a label. Absent
+is "not a burger", never 0 (`menu_items.patties`, nullable). An add-on can carry
+it: *Extra patty* is 1.
+
+`ticketTally` counts what the grill has to make. Deals expand through
+`resolveDealComponent`; add-ons are not items; an add-on's patties land on its
+parent's burgers **one burger at a time, round-robin**, so 1 extra patty on 2
+Classic is a single and a double, 2 on 1 Classic a triple. It reads the
+**current** menu: it is a kitchen display, not a historical figure, and must not
+be frozen onto `CartItem`.
+
+**Phase 3 reads this.** Grill capacity in patties is `ticketTally(...).bySize`
+summed as patties — `grillLoad` should be built on it rather than on a second
+count.
+
+**Rejected:** *Inferring from the recipe's patty quantity* — a Deluxe with a
+150 g patty and one with two 75 g patties look the same to a recipe. *Spreading
+add-on patties evenly as fractions* — there is no such thing as one and a half
+patties on a grill.

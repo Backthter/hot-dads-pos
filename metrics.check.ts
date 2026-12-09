@@ -33,6 +33,13 @@ import { chargeDetail, kindLabel } from './src/app/analytics/MoneyLedger';
 import { crossingLabel, sessionDay } from './src/app/analytics/tabs/FinanceTable';
 import { presetGroup, undoPartner, visibleStockRows } from './src/app/analytics/StockHistory';
 import { buildDemoSnapshot } from './demo/data';
+import {
+  addOnsFor, describeTally, groupLines, lineKey, stockUsageForCart, sumTallies, ticketTally,
+  voidInLists, withLineAdded, withLineRemoved,
+} from './src/app/lib/orders';
+import { isDealItem } from './src/app/lib/menu';
+import { formatTicket } from './src/print/printTicket';
+import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
 import { resolveScope, type Scope } from './src/app/analytics/scope';
 import {
@@ -45,7 +52,7 @@ import type {
   CostScope, CostSummary, ItemMargin, ItemPerformance, PopularityTrend, SalesMixEntry,
 } from './src/app/analytics/metrics';
 import type {
-  Category, CostBasis, CostEntry, InventorySnapshot, MenuItem, MenuItemStockAssignment, Order,
+  CartItem, Category, CostBasis, CostEntry, InventorySnapshot, MenuItem, MenuItemStockAssignment, Order,
   OversellEvent, StockItem, StockMovement, TradingEvent, TradingSession,
 } from './src/app/types';
 
@@ -2296,7 +2303,22 @@ check('the crossing carries its session', market.crossing.order?.sessionId, 'sun
 // (UTC+5); elsewhere it reports the mismatch and the row count still holds.
 {
   const NOW = new Date(2026, 11, 9, 15, 0, 0).getTime();
-  const d = buildDemoSnapshot({ now: NOW });
+  const built = buildDemoSnapshot({ now: NOW });
+  // Phase 1F added add-on lines to eight demo tickets, two add-on items and
+  // `patties` to the menu. They are taken back out here, with the add-ons'
+  // value off their tickets, so this still compares the dataset the fingerprint
+  // was taken from rather than retaking it.
+  const d = {
+    ...built,
+    orders: built.orders.map(o => {
+      const extra = o.items.filter(i => i.addOnTo).reduce((s, i) => s + i.price * i.quantity, 0);
+      return extra === 0 ? o : {
+        ...o, items: o.items.filter(i => !i.addOnTo),
+        subtotal: o.subtotal - extra, total: o.total - extra,
+      };
+    }),
+    menuItems: built.menuItems.filter(m => !m.addOn).map(({ patties, ...rest }) => rest),
+  };
   const all = { start: 0, end: Number.MAX_SAFE_INTEGER, label: 'All' };
   const demoMix = salesMix(itemPerformance(d.orders, d.menuItems, all), d.menuItems, d.categories);
   const grouped = eventGroups(d.tradingEvents, d.tradingSessions).filter(g => g.grouped);
@@ -2320,6 +2342,178 @@ check('the crossing carries its session', market.crossing.order?.sessionId, 'sun
   check('demo finance rows: count unchanged by D7', rows.length, 20);
   check('  identical to before D7', [json.length, hash], [22379, 2462378797]);
 }
+
+/* ======================================== Phase 1F · the board and the counter */
+
+/* --------------------------------------------------- a void takes its edit */
+// Three live orders, #01 #02 #03. #02 is open for editing in parked session
+// "edit-o2"; parked session "A" is somebody else's cart.
+const vOrders = [1, 2, 3].map(n => order({
+  id: `o${n}`, seq: n, orderNumber: `0${n}`, timestamp: T + n * 60_000,
+  items: [line('a', 'Burger', 1, 100)], subtotal: 100, total: 100,
+}));
+const vParked = [
+  { id: 'edit-o2', label: '02', cart: [], notes: '', lastModified: T, editingOrderId: 'o2' },
+  { id: 'A', label: 'A', cart: [line('a', 'Burger', 2, 100)], notes: '', lastModified: T },
+];
+const voided = voidInLists(vOrders, vParked, 'o2', T + HOUR);
+check('void: the edit open on the order goes with it', voided.parked.map(s => s.id), ['A']);
+check('  another customer\u2019s cart is untouched', voided.parked[0] === vParked[1], true);
+check('void: the order keeps its row, voided', voided.orders.find(o => o.id === 'o2')?.voidedAt, T + HOUR);
+// #03 closes up to #02; the voided one keeps the number it had.
+check('void: the live orders renumber around it', voided.orders.map(o => o.orderNumber), ['01', '02', '02']);
+// Undo restores the list from before; voidStats then counts nothing, and redo
+// puts back exactly one — never two.
+check('void → undo → redo counts it once',
+  [voidStats(voided.orders).voided, voidStats(vOrders).voided, voidStats(voided.orders).voided], [1, 0, 1]);
+check('void: no edit open leaves the parked list as it was',
+  voidInLists(vOrders, [vParked[1]], 'o1', T).parked, [vParked[1]]);
+
+/* --------------------------------------------------- the Void target */
+// A 225 × 180 ticket at (300, 200), no shift, a 1440 × 900 screen. The disc is
+// 52 across, 20 clear on both axes: left = 300 − 20 − 52 = 228, top = 200 +
+// 180 + 20 = 400.
+const ticketRect = { left: 300, top: 200, width: 225, height: 180 };
+const voidRect = voidTargetRect(ticketRect, { x: 0, y: 0 }, { width: 1440, height: 900 });
+check('void target sits on the bottom-left diagonal', [voidRect.left, voidRect.top], [228, 400]);
+check('  releasing on it is over it', isOver({ x: 254, y: 426 }, voidRect), true);
+check('  releasing on the ticket is not', isOver({ x: 400, y: 300 }, voidRect), false);
+// A ticket at the bottom-left corner: the disc is kept 10 inside the screen.
+const cornered = voidTargetRect({ left: 5, top: 700, width: 225, height: 180 }, { x: 0, y: 0 }, { width: 1440, height: 900 });
+check('  and is kept on screen', [cornered.left, cornered.top], [10, 900 - 10 - 52]);
+
+/* ------------------------------------------------------------ add-ons */
+// The demo menu: Extra cheese is offered on everything (`addOn: {}`); Extra
+// patty only on the Classic and the Deluxe.
+const demoMenu = demoForStock.menuItems;
+const dm = (id: string) => demoMenu.find(m => m.id === id)!;
+const dealTest = (m: MenuItem) => isDealItem(m, demoForStock.categories);
+const offered = (id: string) => addOnsFor(dm(id), demoMenu, dealTest).map(m => m.name);
+check('add-ons: a Classic takes both', offered('m-classic'), ['Extra cheese', 'Extra patty']);
+check('add-ons: a Chicken takes cheese only', offered('m-chicken'), ['Extra cheese']);
+check('add-ons: none on a deal', offered('m-meal'), []);
+check('add-ons: none on an add-on', offered('m-xcheese'), []);
+
+const cartLine = (menuItemId: string, addOnTo?: string): CartItem => ({
+  menuItemId, name: menuItemId, price: 0, quantity: 1, ...(addOnTo ? { addOnTo } : {}),
+});
+// Classic, Coke, cheese→Classic, patty→Classic, cheese→Deluxe (no Deluxe).
+const grouped = groupLines([
+  cartLine('m-classic'), cartLine('m-coke'), cartLine('m-xcheese', 'm-classic'),
+  cartLine('m-xpatty', 'm-classic'), cartLine('m-xcheese', 'm-deluxe'),
+]);
+check('groupLines: each parent with its add-ons, orphans last',
+  grouped.map(g => [g.line.menuItemId, g.line.addOnTo ?? '', g.addOns.map(a => a.menuItemId)]),
+  [['m-classic', '', ['m-xcheese', 'm-xpatty']], ['m-coke', '', []], ['m-xcheese', 'm-deluxe', []]]);
+// The old key was the menu item alone, which would merge these two lines.
+check('lineKey: cheese on a Classic is not cheese on a Deluxe',
+  lineKey(cartLine('m-xcheese', 'm-classic')) === lineKey(cartLine('m-xcheese', 'm-deluxe')), false);
+check('  and a plain line keys as before plus a bar', lineKey(cartLine('m-coke')), 'm-coke|');
+
+// Revenue does not move except by the add-ons themselves. Before Task 2 the
+// demo's all-time net was Rs 400,809. The demo adds three extra patties at
+// Rs 250 and five extra cheeses at Rs 80, all on undiscounted, unvoided
+// tickets: 750 + 400 = 1,150, so Rs 401,959.
+const demoTotals = totalsFor(demoForStock.orders);
+const addOnValue = demoForStock.orders
+  .filter(o => !o.voidedAt)
+  .reduce((sum, o) => sum + o.items.filter(i => i.addOnTo).reduce((s, i) => s + i.price * i.quantity, 0), 0);
+check('demo: the add-on lines are worth Rs 1,150', addOnValue, 1150);
+check('demo: takings rose by exactly that', demoTotals.netRevenue, 400809 + 1150);
+check('demo: an extra patty on a Classic exists',
+  demoForStock.orders.some(o => o.items.some(i => i.menuItemId === 'm-xpatty' && i.addOnTo === 'm-classic')), true);
+
+/* ------------------------------------------------------ add-ons in the cart */
+// 2 Classic, a cheese and a patty on the Classic, a Coke.
+const cartWith = [
+  { ...cartLine('m-classic'), quantity: 2 }, cartLine('m-xcheese', 'm-classic'),
+  cartLine('m-xpatty', 'm-classic'), cartLine('m-coke'),
+];
+const keysOf = (c: CartItem[]) => c.map(l => `${lineKey(l)}×${l.quantity}`);
+check('cart: 2 → 1 Classic leaves its add-ons alone',
+  keysOf(withLineRemoved(cartWith, 'm-classic|')),
+  ['m-classic|×1', 'm-xcheese|m-classic×1', 'm-xpatty|m-classic×1', 'm-coke|×1']);
+check('cart: the last Classic takes its add-ons with it',
+  keysOf(withLineRemoved(withLineRemoved(cartWith, 'm-classic|'), 'm-classic|')), ['m-coke|×1']);
+check('cart: removing an add-on leaves its burger',
+  keysOf(withLineRemoved(cartWith, 'm-xcheese|m-classic')),
+  ['m-classic|×2', 'm-xpatty|m-classic×1', 'm-coke|×1']);
+// The same add-on on two burgers is two lines; the old menuItemId match would
+// have put the Deluxe's cheese on the Classic's line as ×2.
+const twoCheeses = withLineAdded(withLineAdded(cartWith, dm('m-deluxe')), dm('m-xcheese'), 'm-deluxe');
+check('cart: cheese on a Deluxe is its own line',
+  keysOf(twoCheeses).filter(k => k.startsWith('m-xcheese')), ['m-xcheese|m-classic×1', 'm-xcheese|m-deluxe×1']);
+check('cart: another cheese on the Classic adds to its line',
+  keysOf(withLineAdded(cartWith, dm('m-xcheese'), 'm-classic')).find(k => k.startsWith('m-xcheese')),
+  'm-xcheese|m-classic×2');
+// An add-on line is a line: its stock is its own recipe. One Classic with one
+// extra cheese takes two cheese slices — the Classic's and the add-on's.
+check('cart: a cheesy Classic uses two slices',
+  stockUsageForCart([cartLine('m-classic'), cartLine('m-xcheese', 'm-classic')],
+    demoMenu, demoForStock.stockAssignments).get('s-cheese'), 2);
+
+/* --------------------------------------------- an add-on, on the printout */
+// Rung up as Classic, Coke, then cheese on the Classic. The printed ticket puts
+// the cheese under the Classic; at the bottom under the Coke is the wrong answer.
+const printed = formatTicket(order({
+  items: [
+    { ...line('m-classic', 'Classic Burger', 1, 500) },
+    { ...line('m-coke', 'Coke', 1, 120) },
+    { ...line('m-xcheese', 'Extra cheese', 1, 80), addOnTo: 'm-classic' },
+  ],
+  subtotal: 700, total: 700,
+})).split('\n');
+const at = (needle: string) => printed.findIndex(l => l.includes(needle));
+check('print: the cheese is under its burger', at('Extra cheese'), at('Classic Burger') + 1);
+check('  and not at the bottom under the Coke', at('Extra cheese') > at('Coke'), false);
+
+/* ------------------------------------------------------------ the tally */
+// Against the demo menu: Classic and Chicken are singles, the Deluxe a double,
+// the Meal Deal is 2 Deluxe + 2 Coke, Extra patty adds one patty.
+const tl = (menuItemId: string, quantity = 1, addOnTo?: string): CartItem => {
+  const m = dm(menuItemId);
+  return {
+    menuItemId, name: m.name, price: m.price, quantity,
+    ...(m.dealItems ? { dealItems: m.dealItems } : {}), ...(addOnTo ? { addOnTo } : {}),
+  };
+};
+// Meal Deal 4 items (2 Deluxe + 2 Coke) + Classic 1 + Fries 2 = 7 items.
+// Burgers: 2 Deluxe doubles + 1 Classic single = 3, {1: 1, 2: 2}.
+const meal = ticketTally([tl('m-meal'), tl('m-classic'), tl('m-fries', 2)], demoMenu);
+check('tally: a deal is what is in it', [meal.items, meal.burgers, meal.bySize], [7, 3, { 1: 1, 2: 2 }]);
+check('  described', describeTally(meal), '7 items · 3 burgers — 1 single, 2 double');
+check('  the wrong answer counts lines', meal.items === 4, false);
+// 2 Classic + 1 extra patty + 1 extra cheese: items 2 (add-ons are not items),
+// burgers 2, the patty on one of them — one single, one double.
+const twoClassic = ticketTally(
+  [tl('m-classic', 2), tl('m-xpatty', 1, 'm-classic'), tl('m-xcheese', 1, 'm-classic')], demoMenu);
+check('tally: add-ons are not items', [twoClassic.items, twoClassic.burgers], [2, 2]);
+check('  the patty lands on one burger', twoClassic.bySize, { 1: 1, 2: 1 });
+check('  not 4 items, not two singles',
+  twoClassic.items !== 4 && JSON.stringify(twoClassic.bySize) !== JSON.stringify({ 1: 2 }), true);
+// 1 Classic + 2 extra patties: both on the one burger, a triple.
+check('tally: two extra patties on one Classic make a triple',
+  ticketTally([tl('m-classic'), tl('m-xpatty', 2, 'm-classic')], demoMenu).bySize, { 3: 1 });
+// Hand check 4: a Classic with an extra patty is one burger, all double.
+check('tally: Classic + extra patty reads as a double',
+  describeTally(ticketTally([tl('m-classic'), tl('m-xpatty', 1, 'm-classic')], demoMenu)),
+  '1 burger — all double');
+check('tally: Meal Deal alone', describeTally(ticketTally([tl('m-meal')], demoMenu)),
+  '4 items · 2 burgers — 2 double');
+check('tally: an extra patty for an absent Deluxe adds nothing',
+  ticketTally([tl('m-classic'), tl('m-xpatty', 1, 'm-deluxe')], demoMenu).bySize, { 1: 1 });
+const gone = ticketTally([{ menuItemId: 'm-gone', name: 'Old item', price: 1, quantity: 2 }], demoMenu);
+check('tally: an unknown item is 2 items, 2 unresolved, no burgers',
+  [gone.items, gone.unresolved, gone.burgers], [2, 2, 0]);
+check('tally: a component found by name still resolves',
+  ticketTally([{ menuItemId: 'm-oldmeal', name: 'Old meal', price: 1, quantity: 1,
+    dealItems: [{ name: 'Beef Deluxe', quantity: 1 }] }], demoMenu).bySize, { 2: 1 });
+check('tally: no burgers reads as items', describeTally(ticketTally([tl('m-fries', 3)], demoMenu)), '3 items');
+check('tally: three singles', describeTally(ticketTally([tl('m-classic', 2), tl('m-chicken')], demoMenu)),
+  '3 burgers — all single');
+check('sumTallies adds field by field',
+  sumTallies([meal, ticketTally([tl('m-classic'), tl('m-xpatty', 2, 'm-classic')], demoMenu)]),
+  { items: 8, burgers: 4, bySize: { 1: 1, 2: 2, 3: 1 }, unresolved: 0 });
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);

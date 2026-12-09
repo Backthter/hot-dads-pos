@@ -5,6 +5,7 @@ import type {
   MenuItem,
   MenuItemStockAssignment,
   Order,
+  ParkedSession,
   StockItem,
 } from '../types';
 
@@ -122,6 +123,267 @@ export function renumberOrders(orders: Order[]): Order[] {
     const seq = numbered.get(order.id);
     return seq === undefined ? order : { ...order, seq, orderNumber: formatOrderNumber(seq) };
   });
+}
+
+/**
+ * The order list and the parked list after a void, computed together.
+ *
+ * A ticket open for editing has a parked session pointing at it through
+ * `editingOrderId`. Voiding the order and leaving that session behind left an
+ * *Editing* ring on a ticket that was no longer on the board, and a parked tab
+ * whose checkout would have written the voided order back as live. The two
+ * lists change in one step, so the undo entry that restores one restores both.
+ * Any other parked session — another customer's cart — is untouched.
+ */
+export function voidInLists(
+  orders: Order[],
+  parked: ParkedSession[],
+  orderId: string,
+  now: number,
+  reason?: string,
+): { orders: Order[]; parked: ParkedSession[] } {
+  return {
+    orders: renumberOrders(
+      orders.map(o => (o.id === orderId ? { ...o, voidedAt: now, voidReason: reason } : o)),
+    ),
+    parked: parked.filter(s => s.editingOrderId !== orderId),
+  };
+}
+
+/* ------------------------------------------------------------------ add-ons */
+
+/**
+ * A cart line's identity: which item, and what it is an add-on to.
+ *
+ * Lines used to be found by `menuItemId` alone, which is one line per item.
+ * With add-ons that is wrong: *Extra cheese* on a Classic and on a Deluxe are
+ * two lines, and a key of `menuItemId` would merge them — the cheese on the
+ * Deluxe silently counted against the Classic (ADR-031).
+ */
+export const lineKey = (l: Pick<CartItem, 'menuItemId' | 'addOnTo'>) =>
+  `${l.menuItemId}|${l.addOnTo ?? ''}`;
+
+/**
+ * Add-ons offered on this item, in menu order. Empty for deals and add-ons.
+ *
+ * `isDeal` is the caller's, so the one deal test in `lib/menu.ts`
+ * (`isDealItem`) stays the only one — it needs the categories, which this file
+ * does not have.
+ */
+export function addOnsFor(
+  item: MenuItem,
+  menu: MenuItem[],
+  isDeal: (m: MenuItem) => boolean,
+): MenuItem[] {
+  if (item.addOn || isDeal(item)) return [];
+  return menu.filter(m => {
+    if (!m.addOn) return false;
+    const offeredOn = m.addOn.for;
+    return !offeredOn || offeredOn.length === 0 || offeredOn.includes(item.id);
+  });
+}
+
+/**
+ * Each parent line followed by its add-ons, for anything that draws a ticket.
+ *
+ * Add-ons whose parent is not on the ticket — the Classic was taken off and the
+ * cheese was not — go last, still carrying `addOnTo`, so a screen can mark them
+ * rather than lose them. Removing a parent removes its add-ons (`withLineRemoved`),
+ * so this is a fallback for edited or legacy carts, not the normal case.
+ */
+export function groupLines(lines: CartItem[]): { line: CartItem; addOns: CartItem[] }[] {
+  const parents = lines.filter(l => !l.addOnTo);
+  const parentIds = new Set(parents.map(l => l.menuItemId));
+  const grouped = parents.map(line => ({
+    line,
+    addOns: lines.filter(l => l.addOnTo === line.menuItemId),
+  }));
+  const orphans = lines
+    .filter(l => l.addOnTo && !parentIds.has(l.addOnTo))
+    .map(line => ({ line, addOns: [] as CartItem[] }));
+  return [...grouped, ...orphans];
+}
+
+/**
+ * The cart with one more of this item on the line it belongs to.
+ *
+ * `addOnTo` decides the line: the same add-on on two different burgers is two
+ * lines (`lineKey`). Pure, so the cart's rules can be checked without React.
+ */
+export function withLineAdded(cart: CartItem[], item: MenuItem, addOnTo?: string): CartItem[] {
+  const key = lineKey({ menuItemId: item.id, addOnTo });
+  if (cart.some(l => lineKey(l) === key)) {
+    return cart.map(l => (lineKey(l) === key ? { ...l, quantity: l.quantity + 1 } : l));
+  }
+  return [...cart, {
+    menuItemId: item.id,
+    name: item.name,
+    price: item.price,
+    quantity: 1,
+    dealItems: item.dealItems,
+    ...(addOnTo ? { addOnTo } : {}),
+  }];
+}
+
+/**
+ * The cart with one fewer on the line `key` names (ADR-031, D6).
+ *
+ * A line that reaches zero goes. When that line is a parent, its add-on lines
+ * go with it in the same step — a cheese with no burger under it is not
+ * something the kitchen can make, and leaving it would charge for it. Taking a
+ * parent from 2 to 1 leaves its add-ons alone: *2 Classic + 1 Extra cheese* to
+ * *1 Classic + 1 Extra cheese* is still a cheesy Classic.
+ */
+export function withLineRemoved(cart: CartItem[], key: string): CartItem[] {
+  const line = cart.find(l => lineKey(l) === key);
+  if (!line) return cart;
+  if (line.quantity > 1) {
+    return cart.map(l => (lineKey(l) === key ? { ...l, quantity: l.quantity - 1 } : l));
+  }
+  const goneParent = line.addOnTo ? null : line.menuItemId;
+  return cart.filter(l => lineKey(l) !== key && !(goneParent && l.addOnTo === goneParent));
+}
+
+/* -------------------------------------------------------------- the tally */
+
+export interface TicketTally {
+  /** Physical items handed over: deals expanded into what is in them, add-ons not counted. */
+  items: number;
+  burgers: number;
+  /** Patties → how many burgers of that size. */
+  bySize: Record<number, number>;
+  /** Lines whose menu item no longer exists. Counted as items, never as burgers. */
+  unresolved: number;
+}
+
+/**
+ * What the grill has to make for these lines: how many things, how many
+ * burgers, and of what size (ADR-032).
+ *
+ * **It reads the current menu, not a checkout snapshot** (D10). It is a kitchen
+ * display, not a historical figure: if the Deluxe is changed to a triple, the
+ * tickets still waiting should say triple. Do not freeze it onto `CartItem` —
+ * nothing about it is money, so invariant 3 does not apply, and a frozen copy
+ * would be a second source of truth for a number the menu already holds.
+ *
+ * - A deal line is not an item. It expands through `resolveDealComponent`, each
+ *   component counting `dealItem.quantity × line.quantity`.
+ * - An ordinary line adds `quantity` items, and that many burgers when its
+ *   item declares `patties ≥ 1`.
+ * - **Add-on lines are not items.** An add-on that declares `patties` adds them
+ *   to its parent's burgers **one burger at a time, round-robin** — a choice,
+ *   stated here because it is one: *2 Classic + 1 Extra patty* is one single and
+ *   one double, not two burgers of one-and-a-half; *1 Classic + 2 Extra patty*
+ *   is one triple. An add-on whose parent is not on the ticket, or is not a
+ *   burger, adds nothing.
+ * - A line whose item cannot be resolved adds to `items` and `unresolved`, and
+ *   never to `burgers`: a guess at its size would be a wrong instruction to the
+ *   person at the grill.
+ */
+export function ticketTally(lines: CartItem[], menu: MenuItem[]): TicketTally {
+  const byId = new Map(menu.map(m => [m.id, m]));
+  const tally: TicketTally = { items: 0, burgers: 0, bySize: {}, unresolved: 0 };
+  /** Each burger's size, per parent line, so add-on patties can land on them. */
+  const sizesByParent = new Map<string, number[]>();
+  const loose: number[] = [];
+
+  for (const line of lines) {
+    if (line.addOnTo) continue;
+    if (line.dealItems && line.dealItems.length > 0) {
+      for (const component of line.dealItems) {
+        const count = component.quantity * line.quantity;
+        const sub = resolveDealComponent(component, menu);
+        tally.items += count;
+        if (!sub) { tally.unresolved += count; continue; }
+        const patties = sub.patties ?? 0;
+        if (patties >= 1) for (let i = 0; i < count; i += 1) loose.push(patties);
+      }
+      continue;
+    }
+    const item = byId.get(line.menuItemId);
+    tally.items += line.quantity;
+    if (!item) { tally.unresolved += line.quantity; continue; }
+    const patties = item.patties ?? 0;
+    if (patties >= 1) {
+      sizesByParent.set(line.menuItemId, Array.from({ length: line.quantity }, () => patties));
+    }
+  }
+
+  // Round-robin, one burger at a time, carried across every add-on line on the
+  // same parent so a cheese line in between does not restart the count.
+  const next = new Map<string, number>();
+  for (const line of lines) {
+    if (!line.addOnTo) continue;
+    const extra = byId.get(line.menuItemId)?.patties ?? 0;
+    const sizes = sizesByParent.get(line.addOnTo);
+    if (extra < 1 || !sizes || sizes.length === 0) continue;
+    for (let i = 0; i < line.quantity; i += 1) {
+      const at = next.get(line.addOnTo) ?? 0;
+      sizes[at % sizes.length] += extra;
+      next.set(line.addOnTo, at + 1);
+    }
+  }
+
+  for (const size of [...loose, ...[...sizesByParent.values()].flat()]) {
+    tally.burgers += 1;
+    tally.bySize[size] = (tally.bySize[size] ?? 0) + 1;
+  }
+  return tally;
+}
+
+/**
+ * `ticketTally`, remembered per line list.
+ *
+ * The board re-renders on the clock tick and every ticket asks again. A
+ * ticket's `items` array keeps its identity until the order is edited, so it is
+ * the right key — and a different menu is a different answer (D10), so the menu
+ * it was worked out against is kept beside it and checked.
+ */
+const tallyCache = new WeakMap<CartItem[], { menu: MenuItem[]; tally: TicketTally }>();
+export function cachedTicketTally(lines: CartItem[], menu: MenuItem[]): TicketTally {
+  const hit = tallyCache.get(lines);
+  if (hit && hit.menu === menu) return hit.tally;
+  const tally = ticketTally(lines, menu);
+  tallyCache.set(lines, { menu, tally });
+  return tally;
+}
+
+/** Field by field, including sizes present in only one of them. */
+export function sumTallies(tallies: TicketTally[]): TicketTally {
+  const out: TicketTally = { items: 0, burgers: 0, bySize: {}, unresolved: 0 };
+  for (const t of tallies) {
+    out.items += t.items;
+    out.burgers += t.burgers;
+    out.unresolved += t.unresolved;
+    for (const [size, n] of Object.entries(t.bySize)) {
+      out.bySize[Number(size)] = (out.bySize[Number(size)] ?? 0) + n;
+    }
+  }
+  return out;
+}
+
+const SIZE_WORD: Record<number, string> = { 1: 'single', 2: 'double', 3: 'triple' };
+const sizeWord = (patties: number) => SIZE_WORD[patties] ?? `${patties}-patty`;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/**
+ * One line for a ticket or a section.
+ *
+ * `4 items · 2 burgers — 2 double` · `3 items` with no burgers · `3 burgers —
+ * all single` when everything is a burger of one size · sizes ascending when
+ * mixed, `1 single, 2 double`.
+ */
+export function describeTally(t: TicketTally): string {
+  const sizes = Object.keys(t.bySize).map(Number).filter(s => t.bySize[s] > 0).sort((a, b) => a - b);
+  if (t.burgers === 0) return plural(t.items, 'item');
+  const allBurgers = t.items === t.burgers;
+  const head = allBurgers
+    ? plural(t.burgers, 'burger')
+    : `${plural(t.items, 'item')} · ${plural(t.burgers, 'burger')}`;
+  const detail = allBurgers && sizes.length === 1
+    ? `all ${sizeWord(sizes[0])}`
+    : sizes.map(s => `${t.bySize[s]} ${sizeWord(s)}`).join(', ');
+  return `${head} — ${detail}`;
 }
 
 /** How many orders count towards the sequence. Voids do not. */

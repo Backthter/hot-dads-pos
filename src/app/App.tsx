@@ -18,7 +18,7 @@ import { ensureSystemCategories } from './lib/menu';
 import { isLowStock } from './lib/inventory';
 import {
   Button, ConfirmDialog, Dialog, SectionTheme, ToastProvider,
-  DANGER, DURATION, EASE, useReducedMotion,
+  DANGER, DURATION, EASE, useReducedMotion, useToast,
 } from './ui';
 import {
   useDataCore, useDataPersistence, useDesktopShell, useMenu, useNotUndoable, useOrders,
@@ -217,6 +217,23 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
   /* --------------------------------------------------------------- screens */
 
   const lowStockItems = stock.state.stockItems.filter(isLowStock);
+
+  /**
+   * A void from the ticket menu or from Order Mode: at once, then a toast.
+   *
+   * No confirm step in front of it (ADR-030). Releasing on the Void target is
+   * the deliberate act, and the safety net is undo, which already confirms
+   * before putting a sale back (invariant 6). The toast names the order so a
+   * wrong ticket is noticed while undo is one press away.
+   */
+  const toast = useToast();
+  const commitVoid = orders.actions.commitVoid;
+  const voidNow = useCallback(async (orderId: string) => {
+    const number = await commitVoid(orderId);
+    if (number !== null) {
+      toast.show(`Order #${number} voided`, { detail: 'Undo is at the top if that was a mistake.' });
+    }
+  }, [commitVoid, toast]);
   const openOrderCount =
     orders.state.preparing.length + orders.state.grill.length + orders.state.ready.length;
 
@@ -276,6 +293,7 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
         sessions={sessions}
         grillCapacity={settings.state.grillCapacity}
         onOtherBoard={handleOrdersNavigation}
+        menuItems={menu.state.menuItems}
       />
     );
   } else {
@@ -292,12 +310,13 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
         onLogOversell={stock.actions.logOversell}
         onOtherBoard={handleOrdersNavigation}
         onOpenInventory={() => navigateTo('inventory')}
+        onVoidOrder={voidNow}
       />
     );
   }
 
   return (
-    <TicketMenuProvider onAction={orders.actions.handleTicketAction}>
+    <TicketMenuProvider onAction={orders.actions.handleTicketAction} onVoid={voidNow}>
       {/* Sections cross-dissolve rather than swapping outright.
           The old code swapped instantly, on the reasoning that fading two
           full-screen pages let the background flash through between them. That

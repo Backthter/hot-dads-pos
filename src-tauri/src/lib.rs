@@ -268,6 +268,15 @@ fn run_migrations(db_path: &PathBuf) {
     add_column_if_missing(&conn, "parked_sessions", "discount_value", "REAL");
     add_column_if_missing(&conn, "parked_sessions", "editing_order_id", "TEXT");
 
+    // Phase 1F: add-ons and patties (ADR-031, ADR-032). All nullable, no
+    // default. `add_on` is JSON — NULL is "not an add-on", '{}' is an add-on
+    // offered on everything. `patties` NULL is "not a burger", never 0.
+    // `add_on_to` NULL is an ordinary line.
+    add_column_if_missing(&conn, "menu_items", "add_on", "TEXT");
+    add_column_if_missing(&conn, "menu_items", "patties", "INTEGER");
+    add_column_if_missing(&conn, "order_items", "add_on_to", "TEXT");
+    add_column_if_missing(&conn, "parked_session_cart_items", "add_on_to", "TEXT");
+
     // Indexes come after the columns above exist, or a fresh upgrade would fail.
     let _ = conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_orders_timestamp ON orders (timestamp);

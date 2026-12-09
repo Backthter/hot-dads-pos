@@ -49,7 +49,28 @@ function parseCartItems(rows: Record<string, unknown>[]): CartItem[] {
     // report a 100% margin on every order taken before costing existed.
     unitCost: r.unit_cost == null ? undefined : Number(r.unit_cost),
     oversoldQuantity: Number(r.oversold_quantity ?? 0) || undefined,
+    addOnTo: r.add_on_to ? String(r.add_on_to) : undefined,
   }));
+}
+
+/**
+ * `menu_items.add_on`, read back.
+ *
+ * NULL is "not an add-on". `'{}'` is an add-on offered on everything — an
+ * empty object, which is still truthy and still an add-on. Anything that does
+ * not parse is treated as not an add-on rather than as one offered everywhere:
+ * a corrupt row should drop out of the add-on chips, not appear on every item.
+ */
+export function parseAddOn(raw: unknown): MenuItem['addOn'] {
+  if (raw == null || raw === '') return undefined;
+  try {
+    const value = JSON.parse(String(raw));
+    if (!value || typeof value !== 'object') return undefined;
+    const ids = Array.isArray(value.for) ? value.for.map(String) : undefined;
+    return ids && ids.length > 0 ? { for: ids } : {};
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -138,7 +159,7 @@ export async function loadAllData(): Promise<PersistedData | null> {
       order: Number(r.category_order ?? 0),
     }));
 
-    const menuItemRows = await db.select<Record<string, unknown>[]>('SELECT id, name, price, show_in_order_mode, category, deal_items FROM menu_items');
+    const menuItemRows = await db.select<Record<string, unknown>[]>('SELECT id, name, price, show_in_order_mode, category, deal_items, add_on, patties FROM menu_items');
     const rawMenuItems: MenuItem[] = menuItemRows.map(r => ({
       id: String(r.id ?? ''),
       name: String(r.name ?? ''),
@@ -146,11 +167,15 @@ export async function loadAllData(): Promise<PersistedData | null> {
       showInOrderMode: Boolean(Number(r.show_in_order_mode ?? 1)),
       category: String(r.category ?? ''),
       dealItems: parseDealItems(r.deal_items as string | null | undefined),
+      // Gate features, never parsers: an old row has neither column filled and
+      // reads exactly as it did — not an add-on, and not a burger.
+      addOn: parseAddOn(r.add_on),
+      patties: r.patties == null ? undefined : Number(r.patties),
     }));
     const menuItems = linkDealItems(rawMenuItems);
 
     const orderRows = await db.select<Record<string, unknown>[]>('SELECT id, seq, order_number, customer_name, notes, status, subtotal, discount_kind, discount_value, discount_amount, tax_rate, tax_amount, total, timestamp, edited_at, edit_count, paid, voided_at, void_reason, grilled_at, ready_at, completed_at, session_id, session_ticket FROM orders ORDER BY timestamp');
-    const orderItemRows = await db.select<Record<string, unknown>[]>('SELECT order_id, menu_item_id, name, price, quantity, deal_items, unit_cost, oversold_quantity FROM order_items');
+    const orderItemRows = await db.select<Record<string, unknown>[]>('SELECT order_id, menu_item_id, name, price, quantity, deal_items, unit_cost, oversold_quantity, add_on_to FROM order_items');
     const itemsByOrderId: Record<string, Record<string, unknown>[]> = {};
     for (const item of orderItemRows) {
       const oid = String(item.order_id ?? '');
@@ -160,7 +185,7 @@ export async function loadAllData(): Promise<PersistedData | null> {
     const orders = parseOrders(orderRows, itemsByOrderId);
 
     const sessionRows = await db.select<Record<string, unknown>[]>('SELECT id, label, notes, last_modified, discount_kind, discount_value, editing_order_id FROM parked_sessions ORDER BY last_modified DESC');
-    const sessionItemRows = await db.select<Record<string, unknown>[]>('SELECT session_id, menu_item_id, name, price, quantity, deal_items FROM parked_session_cart_items');
+    const sessionItemRows = await db.select<Record<string, unknown>[]>('SELECT session_id, menu_item_id, name, price, quantity, deal_items, add_on_to FROM parked_session_cart_items');
     const itemsBySessionId: Record<string, Record<string, unknown>[]> = {};
     for (const item of sessionItemRows) {
       const sid = String(item.session_id ?? '');
@@ -320,8 +345,13 @@ async function runSave(data: PersistedData): Promise<void> {
     }
     for (const item of data.menuItems) {
       await db.execute(
-        'INSERT OR REPLACE INTO menu_items (id, name, price, show_in_order_mode, category, deal_items) VALUES (?, ?, ?, ?, ?, ?)',
-        [item.id, item.name, item.price, item.showInOrderMode ? 1 : 0, item.category, JSON.stringify(item.dealItems || [])]
+        'INSERT OR REPLACE INTO menu_items (id, name, price, show_in_order_mode, category, deal_items, add_on, patties) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          item.id, item.name, item.price, item.showInOrderMode ? 1 : 0, item.category,
+          JSON.stringify(item.dealItems || []),
+          item.addOn ? JSON.stringify(item.addOn) : null,
+          item.patties ?? null,
+        ]
       );
     }
 
@@ -347,11 +377,12 @@ async function runSave(data: PersistedData): Promise<void> {
       await db.execute("DELETE FROM order_items WHERE order_id = ?", [order.id]);
       for (const item of order.items) {
         await db.execute(
-          'INSERT OR REPLACE INTO order_items (order_id, menu_item_id, name, price, quantity, deal_items, unit_cost, oversold_quantity) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          'INSERT OR REPLACE INTO order_items (order_id, menu_item_id, name, price, quantity, deal_items, unit_cost, oversold_quantity, add_on_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
           [
             order.id, item.menuItemId, item.name, item.price, item.quantity,
             JSON.stringify(item.dealItems || []),
             item.unitCost ?? null, item.oversoldQuantity ?? 0,
+            item.addOnTo ?? null,
           ]
         );
       }
@@ -380,8 +411,11 @@ async function runSave(data: PersistedData): Promise<void> {
       await db.execute("DELETE FROM parked_session_cart_items WHERE session_id = ?", [session.id]);
       for (const item of session.cart) {
         await db.execute(
-          'INSERT OR REPLACE INTO parked_session_cart_items (session_id, menu_item_id, name, price, quantity, deal_items) VALUES (?, ?, ?, ?, ?, ?)',
-          [session.id, item.menuItemId, item.name, item.price, item.quantity, JSON.stringify(item.dealItems || [])]
+          'INSERT OR REPLACE INTO parked_session_cart_items (session_id, menu_item_id, name, price, quantity, deal_items, add_on_to) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [
+            session.id, item.menuItemId, item.name, item.price, item.quantity,
+            JSON.stringify(item.dealItems || []), item.addOnTo ?? null,
+          ]
         );
       }
     }
