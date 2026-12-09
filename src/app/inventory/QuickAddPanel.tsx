@@ -45,7 +45,7 @@ export function QuickAddBody({
 
   const delta = mode === 'packet'
     ? packets * (item.packetSize ?? 0)
-    : (quantityFrom(amount, item.unit) ?? 0);
+    : (quantityFrom(amount, item.unit, item.portion) ?? 0);
 
   const canAdd = delta > 0;
   const after = item.quantity + delta;
@@ -155,6 +155,7 @@ export function QuickAddBody({
                 value={amount}
                 onChange={setAmount}
                 unit={item.unit}
+                portion={item.portion}
                 onEnter={commit}
                 dataAttrs={{ 'data-add-input': true }}
               />

@@ -20,7 +20,7 @@ import type { ComparableBasis, Projection } from './src/app/analytics/forecast';
 import { describeBasis, describePace } from './src/app/analytics/tabs/PacePanel';
 import { basisFromKey, basisKey, prepPrintLines } from './src/app/inventory/PrepSheet';
 import {
-  buildMovement, effectiveMovements, formatBase, formatWithPortion, parseQuantity, pluralLabel, postMovements,
+  buildMovement, effectiveMovements, formatBase, formatQuantityLabel, formatWithPortion, parseQuantity, pluralLabel, postMovements,
 } from './src/app/lib/inventory';
 import {
   allEvents, costEntryIsCoherent, costsFiledAgainstEvent, costsForEvent, describeCostItems,
@@ -33,6 +33,7 @@ import {
 import {
   TRADING_EVENT_COLUMNS, tradingEventFromRow, tradingEventToRow,
 } from './src/db/tradingEventRows';
+import { parsePortion } from './src/db/persistence';
 import { renderCell, visibleColumns } from './src/app/analytics/DataTable';
 import {
   applyFilter, describeGroup, fieldsFor, moneyFields, stockFields,
@@ -2530,7 +2531,9 @@ check('sumTallies adds field by field',
 
 /* ----------------------------------------------------- the ingredient picker */
 // The demo shelf: Beef patty, Chicken fillet, Burger bun, Cheese slice,
-// Potatoes, Coke can, Sprite can, Napkins. "bu" is in Burger bun and nothing
+// Potatoes, Coke can, Sprite can, Napkins — and, from Phase 2, Beef mince.
+// It comes first alphabetically ("Beef m" < "Beef p"), so the untaken three
+// are Beef mince, Beef patty, Chicken fillet. "bu" is in Burger bun and nothing
 // else — not in "Beef patty", whose letters are b…u but not together.
 const demoShelf = demoForStock.stockItems;
 check('picker: "bu" finds Burger bun only',
@@ -2539,7 +2542,7 @@ check('picker: case does not matter', pickerOrder(demoShelf, new Set(), 'BU').ma
 // Taken items sort after every untaken one, whatever their names.
 const pickTaken = pickerOrder(demoShelf, new Set(['s-bun', 's-cheese']), '').map(i => i.name);
 check('picker: taken items go last', pickTaken.slice(-2), ['Burger bun', 'Cheese slice']);
-check('  the rest alphabetical', pickTaken.slice(0, 3), ['Beef patty', 'Chicken fillet', 'Coke can']);
+check('  the rest alphabetical', pickTaken.slice(0, 3), ['Beef mince', 'Beef patty', 'Chicken fillet']);
 check('picker: an empty query is the whole shelf', pickerOrder(demoShelf, new Set(), '  ').length, demoShelf.length);
 
 /* ---------------------------------------------------------- the Recipes grid */
@@ -2557,6 +2560,13 @@ check('  the rest alphabetical', recipes.slice(1, 4), ['Beef Deluxe', 'Chicken B
 // at the 1G cut line, before the item sheet and the Shelf: waste Rs 1,564.22,
 // count variance Rs 215.93, stock bought Rs 205,257, shelf value Rs 33,890.07
 // with one uncosted item. The demo is anchored to local midnight (UTC+5 here).
+//
+// Phase 2 added one item to the demo, Beef mince, bought once — 4,200 g for
+// Rs 6,720 — and in no recipe. So the 1G figures stand plus exactly that and
+// nothing else: bought 205,257 + 6,720 = 211,977; on the shelf 4,200 g at
+// Rs 1.60 = 6,720, so 33,890.07 + 6,720 = 40,610.07. Waste and variance do
+// not move. Any other difference is a stock figure that moved.
+const MINCE = 6720;
 {
   const all = { start: 0, end: Number.MAX_SAFE_INTEGER, label: 'All' };
   const shrink = shrinkageValue(demoForStock.stockMovements, demoForStock.stockItems, all);
@@ -2564,8 +2574,13 @@ check('  the rest alphabetical', recipes.slice(1, 4), ['Beef Deluxe', 'Chicken B
   check('1G: waste and variance unchanged',
     [Math.round(shrink.waste * 100) / 100, Math.round(shrink.variance * 100) / 100], [1564.22, 215.93]);
   check('  stock bought unchanged',
-    stockPurchasesValue(demoForStock.stockMovements, demoForStock.stockItems, 0, Number.MAX_SAFE_INTEGER), 205257);
-  check('  shelf value unchanged', [Math.round(held.total * 100) / 100, held.uncosted], [33890.07, 1]);
+    stockPurchasesValue(demoForStock.stockMovements, demoForStock.stockItems, 0, Number.MAX_SAFE_INTEGER), 205257 + MINCE);
+  check('  shelf value unchanged', [Math.round(held.total * 100) / 100, held.uncosted], [33890.07 + MINCE, 1]);
+  const mince = demoForStock.stockItems.find(s => s.id === 's-mince');
+  check('2: demo mince reads 4.2 kg, about 32 patties',
+    mince && [formatQuantityLabel(mince.quantity, mince.unit), formatWithPortion(mince.quantity, mince.unit, mince.portion)],
+    ['4.2 kg', 'about 32 patties']);
+  check('  and is in no recipe', demoForStock.stockAssignments.some(a => a.stockItemId === 's-mince'), false);
 }
 
 /* ------------------------------------------------------ quantile (1E, Task 1) */
@@ -2929,6 +2944,24 @@ console.log('\nIdle cutoff');
   check('portion: a pcs item never shows one', formatWithPortion(12, 'pcs', { label: 'bun', size: 1 }), null);
   check('plural: slice, patty, box',
     [pluralLabel('slice'), pluralLabel('patty'), pluralLabel('box')], ['slices', 'patties', 'boxes']);
+}
+
+/* ------------------------------------------- Phase 2: the portion column */
+{
+  console.log('\nPhase 2 — stock_items.portion, read back');
+  check('portion: JSON reads back whole', parsePortion('{"label":"patty","size":130}'), { label: 'patty', size: 130 });
+  check('portion: NULL is no portion', parsePortion(null), undefined);
+  // A zero size would divide the shelf by zero on every tile: no portion.
+  check('portion: size 0 is no portion', parsePortion('{"label":"patty","size":0}'), undefined);
+  check('portion: no label is no portion', parsePortion('{"label":"  ","size":130}'), undefined);
+  check('portion: garbage is no portion', parsePortion('{not json'), undefined);
+  // A recipe row typed as 1 patty is stored as 130 g. The patty later becomes
+  // 145 g: the stored row is still 130 — it was resolved when it was saved,
+  // and nothing re-reads the text. Re-parsing "1 patty" would say 145, the
+  // wrong answer for a recipe written last week.
+  const stored = parseQuantity('1 patty', 'g', { label: 'patty', size: 130 });
+  check('portion: "1 patty" is stored as 130 g', 'base' in stored ? stored.base : null, 130);
+  check('  a later 145 g patty is a different number', 'base' in stored && stored.base === 145, false);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);

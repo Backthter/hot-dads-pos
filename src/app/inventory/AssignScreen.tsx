@@ -5,7 +5,7 @@ import { StockIcon } from './icons';
 import { ACCENT, DANGER, GhostButton, PrimaryButton, ScreenHeader } from './InventoryUI';
 import { StockPicker } from './StockPicker';
 import { WARNING, alpha, useSection } from '../ui';
-import { baseUnitFor, estimateProduct, familyOf, formatQuantityLabel } from '../lib/inventory';
+import { baseUnitFor, estimateProduct, familyOf, formatQuantityLabel, pluralLabel } from '../lib/inventory';
 import { QuantityField, quantityFrom } from './QuantityField';
 import type { MenuItem, MenuItemStockAssignment, StockItem } from '../types';
 
@@ -243,8 +243,18 @@ function AssignDetail({
   );
 
   const unitOf = (stockItemId: string) => stockItems.find(s => s.id === stockItemId)?.unit ?? 'pcs';
+  const portionOf = (stockItemId: string) => stockItems.find(s => s.id === stockItemId)?.portion;
+  /**
+   * Each row in base units, as it is stored. A row typed as "1 patty" is saved
+   * as 130 g, not as one patty (Phase 2, D4): change the patty to 145 g later
+   * and this recipe still uses 130 g, which is what was decided when it was
+   * written. The portion is how it was typed, not what it is.
+   */
   const resolved = rows
-    .map(r => ({ stockItemId: r.stockItemId, quantityPerItem: quantityFrom(r.quantity, unitOf(r.stockItemId)) ?? 0 }))
+    .map(r => ({
+      stockItemId: r.stockItemId,
+      quantityPerItem: quantityFrom(r.quantity, unitOf(r.stockItemId), portionOf(r.stockItemId)) ?? 0,
+    }))
     .filter(r => r.stockItemId && r.quantityPerItem > 0);
 
   // Live estimate from the rows being edited, not from what is saved.
@@ -291,7 +301,7 @@ function AssignDetail({
     if (i !== index) return r;
     const unit = unitOf(r.stockItemId);
     const by = familyOf(unit) === 'count' ? 1 : 10;
-    const next = Math.max(0, (quantityFrom(r.quantity, unit) ?? 0) + direction * by);
+    const next = Math.max(0, (quantityFrom(r.quantity, unit, portionOf(r.stockItemId)) ?? 0) + direction * by);
     return { ...r, quantity: String(Math.round(next * 1000) / 1000) };
   }));
 
@@ -353,6 +363,7 @@ function AssignDetail({
                       onChange={text => setRows(rs => rs.map((r, i) =>
                         i === index ? { ...r, quantity: text } : r))}
                       unit={stock?.unit ?? 'pcs'}
+                      portion={stock?.portion}
                       className="w-[120px] pt-[16px]"
                       ariaLabel={`How much ${stock?.name ?? 'of this'} one uses`}
                     />
@@ -361,8 +372,13 @@ function AssignDetail({
 
                   {/* The unit is the item's own; kg or L is a way of typing
                       it ("0.13kg"), not a separate choice (Phase 2, D2). */}
-                  <span className="w-[40px] text-[var(--app-text-secondary)] text-[15px] font-semibold">
+                  <span className="w-[72px] text-[var(--app-text-secondary)] text-[15px] font-semibold leading-[17px]">
                     {baseUnitFor(stock?.unit ?? 'pcs')}
+                    {stock?.portion && (
+                      <span className="block text-[11px] font-normal text-[var(--app-text-muted)]" data-assign-portion>
+                        or {pluralLabel(stock.portion.label)}
+                      </span>
+                    )}
                   </span>
 
                   <motion.button

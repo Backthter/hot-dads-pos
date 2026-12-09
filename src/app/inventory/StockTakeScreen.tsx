@@ -45,7 +45,7 @@ export function StockTakeScreen({
       if (raw === undefined || raw.trim() === '') continue;
       // "4.2kg" on a gram item is 4,200: a count is typed as it is read off
       // the scale. Text that means nothing yet is not a count of zero.
-      const counted = quantityFrom(raw, item.unit);
+      const counted = quantityFrom(raw, item.unit, item.portion);
       if (counted === null) continue;
       out.push({ stockItemId: item.id, counted, variance: counted - item.quantity, item });
     }
@@ -133,6 +133,7 @@ export function StockTakeScreen({
                 value={counts[item.id] ?? ''}
                 onChange={text => setCounts(c => ({ ...c, [item.id]: text }))}
                 unit={item.unit}
+                portion={item.portion}
                 placeholder="count"
                 className="w-[150px] pt-[14px]"
                 dataAttrs={{ 'data-stocktake-input': item.name }}

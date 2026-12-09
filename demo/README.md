@@ -48,7 +48,7 @@ To throw the demo away, delete `hotdads-demo.db`. To reset it, run
 | **Winter Fair** — 0 sessions, next weekend | planned, already paid for. The scope picker hides it; the cost form offers it |
 | 21 session-less orders | never guessed into a session (invariant 4) |
 | 38 cost entries | every basis, including a `per-unit` targeted at the Food category (ADR-022) |
-| 8 stock items, 12 recipe lines | Water and Napkins have no recipe, so `dataQuality` has something to flag |
+| 9 stock items, 12 recipe lines | Water and Napkins have no recipe, so `dataQuality` has something to flag; Beef mince (grams, 130 g patty portion) is in no recipe and bought once, so the shelf has a portion to show |
 | ~1,850 stock movements | deliveries, sales, waste, a stocktake, a correction, and one reversed pair |
 | 2 unpriced deliveries | napkins bought for cash. `—`, never `Rs 0` (invariant 2) |
 | 8 oversells | the Riverside Saturday ran out of patties |

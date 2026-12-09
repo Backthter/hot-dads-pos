@@ -445,6 +445,17 @@ export interface StockItem {
   packetCost?: number;
   /** Key into the stock icon library. */
   iconId?: string;
+  /**
+   * A named portion, for something counted in the kitchen but bought by
+   * weight: beef mince held in grams, portioned as 130 g patties. `size` is
+   * in base units per portion.
+   *
+   * A lens for entry and display only (ADR-038). Stock is still held and
+   * costed in the base unit, and the ledger never sees a portion. A recipe row
+   * typed as *1 patty* is stored as 130 g, so changing the size later does not
+   * rewrite any recipe — a recipe keeps its grams.
+   */
+  portion?: { label: string; size: number };
 }
 
 /**

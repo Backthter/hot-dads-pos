@@ -64,6 +64,8 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
   const [packetSize, setPacketSize] = useState(item?.packetSize ? String(item.packetSize) : '');
   const [packetLabel, setPacketLabel] = useState(item?.packetLabel || 'Packet');
   const [packetCost, setPacketCost] = useState(item?.packetCost ? String(item.packetCost) : '');
+  const [portionLabel, setPortionLabel] = useState(item?.portion?.label ?? '');
+  const [portionSize, setPortionSize] = useState(item?.portion ? String(item.portion.size) : '');
   const [iconId, setIconId] = useState(item?.iconId ?? 'other');
   const [iconTouched, setIconTouched] = useState(Boolean(item?.iconId));
   const [iconQuery, setIconQuery] = useState('');
@@ -77,6 +79,7 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
   const baseQuantity = quantityFrom(amount, unit) ?? 0;
   const thresholdBase = quantityFrom(threshold, unit) ?? 0;
   const packetBase = quantityFrom(packetSize, unit) ?? 0;
+  const portionBase = quantityFrom(portionSize, unit) ?? 0;
   const valid = name.trim().length > 0;
 
   /**
@@ -137,6 +140,11 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
     packetLabel: packetBase > 0 ? (packetLabel.trim() || 'Packet') : undefined,
     packetCost: packetBase > 0 && parseFloat(packetCost) > 0 ? parseFloat(packetCost) : undefined,
     costUpdatedAt: item?.costUpdatedAt,
+    // A portion only for something weighed or poured; a piece is its own
+    // portion. Both halves or neither — a label with no size divides by zero.
+    portion: familyOf(unit) !== 'count' && portionLabel.trim() && portionBase > 0
+      ? { label: portionLabel.trim().toLowerCase(), size: portionBase }
+      : undefined,
     iconId: effectiveIcon,
   };
 
@@ -314,6 +322,45 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
               />
             </div>
           </Field>
+
+          {/*
+            A portion is a lens, not a unit (ADR-038): the item is still held
+            and costed in grams. It lets a recipe say *1 patty* and the shelf
+            say *about 32 patties*. A recipe row is stored in grams, so a new
+            size here changes no recipe — the hint says so, because the
+            opposite is what anyone would guess.
+          */}
+          {familyOf(unit) !== 'count' && (
+            <Field
+              label="Portion"
+              hint={portionBase > 0 && portionLabel.trim()
+                ? `Recipes can be typed as "1 ${portionLabel.trim().toLowerCase()}". Recipes keep their ${unit}: changing the size here does not change them.`
+                : 'Optional. A named amount you count in the kitchen — a 130 g patty, a 30 ml shot.'}
+            >
+              <div className="flex items-center gap-[8px] flex-wrap" data-portion-fields>
+                <span className="text-[var(--app-text-muted)] text-[14px]">1</span>
+                <input
+                  value={portionLabel}
+                  onChange={e => setPortionLabel(e.target.value.replace(/[^a-zA-Z ]/g, ''))}
+                  placeholder="patty"
+                  className="bg-[var(--app-surface)] rounded-[8px] px-[9px] h-[38px] w-[104px] text-[var(--app-text)] text-[14px] focus:outline-none"
+                  aria-label="What a portion is called"
+                  data-portion-label
+                />
+                <span className="text-[var(--app-text-muted)] text-[14px]">=</span>
+                <QuantityField
+                  size="compact"
+                  value={portionSize}
+                  onChange={setPortionSize}
+                  unit={unit}
+                  className="w-[110px] pt-[16px]"
+                  ariaLabel="How much one portion is"
+                  dataAttrs={{ 'data-portion-size': true }}
+                />
+                <span className="text-[var(--app-text-muted)] text-[14px]">{unit}</span>
+              </div>
+            </Field>
+          )}
 
           {/* Icon picker */}
           <div className="rounded-[12px] border border-[var(--app-border)] bg-[var(--app-bg-darker)] p-[12px]">

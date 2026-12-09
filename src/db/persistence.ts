@@ -74,6 +74,25 @@ export function parseAddOn(raw: unknown): MenuItem['addOn'] {
 }
 
 /**
+ * `stock_items.portion`, read back (ADR-038).
+ *
+ * NULL is "no portion". A row that does not parse, or whose size is not a
+ * positive number, also reads as no portion: a portion of zero grams would
+ * divide the shelf by zero on every tile.
+ */
+export function parsePortion(raw: unknown): StockItem['portion'] {
+  if (raw == null || raw === '') return undefined;
+  try {
+    const value = JSON.parse(String(raw));
+    const size = Number(value?.size);
+    const label = typeof value?.label === 'string' ? value.label.trim() : '';
+    return label && Number.isFinite(size) && size > 0 ? { label, size } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * One-time repair: deals used to reference their components by name only, so a
  * rename broke them retroactively. Fill in the id wherever the name still
  * resolves; anything that no longer matches is left alone rather than guessed.
@@ -202,7 +221,7 @@ export async function loadAllData(): Promise<PersistedData | null> {
       editingOrderId: r.editing_order_id ? String(r.editing_order_id) : undefined,
     }));
 
-    const stockRows = await db.select<Record<string, unknown>[]>('SELECT id, name, quantity, unit, low_stock_threshold, cost_per_unit, packet_size, packet_label, packet_cost, icon_id, cost_updated_at FROM stock_items');
+    const stockRows = await db.select<Record<string, unknown>[]>('SELECT id, name, quantity, unit, low_stock_threshold, cost_per_unit, packet_size, packet_label, packet_cost, icon_id, cost_updated_at, portion FROM stock_items');
     const stockItemsList: StockItem[] = stockRows.map(r => ({
       id: String(r.id ?? ''),
       name: String(r.name ?? ''),
@@ -215,6 +234,7 @@ export async function loadAllData(): Promise<PersistedData | null> {
       packetCost: r.packet_cost != null ? Number(r.packet_cost) : undefined,
       iconId: r.icon_id ? String(r.icon_id) : undefined,
       costUpdatedAt: r.cost_updated_at != null ? Number(r.cost_updated_at) : undefined,
+      portion: parsePortion(r.portion),
     }));
 
     const movementRows = await db.select<Record<string, unknown>[]>(
@@ -433,11 +453,12 @@ async function runSave(data: PersistedData): Promise<void> {
     }
     for (const item of data.stockItems) {
       await db.execute(
-        'INSERT OR REPLACE INTO stock_items (id, name, quantity, unit, low_stock_threshold, cost_per_unit, packet_size, packet_label, packet_cost, icon_id, cost_updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT OR REPLACE INTO stock_items (id, name, quantity, unit, low_stock_threshold, cost_per_unit, packet_size, packet_label, packet_cost, icon_id, cost_updated_at, portion) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           item.id, item.name, item.quantity, item.unit, item.lowStockThreshold, item.costPerUnit,
           item.packetSize ?? null, item.packetLabel ?? null, item.packetCost ?? null,
           item.iconId ?? null, item.costUpdatedAt ?? null,
+          item.portion ? JSON.stringify(item.portion) : null,
         ]
       );
     }

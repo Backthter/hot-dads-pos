@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { animate, motion, useMotionValue } from 'motion/react';
 import { AlertTriangle } from 'lucide-react';
 import { StockIcon } from './icons';
-import { formatQuantity, isLowStock } from '../lib/inventory';
+import { formatQuantity, formatWithPortion, isLowStock } from '../lib/inventory';
 import { useBackHandler } from '../lib/navigation';
 import {
   Button, ELEVATION, GLASS, Panel as SharedPanel, ScreenHeading, ToneOverride, Tooltip,
@@ -242,6 +242,13 @@ export function StockTile({
       </span>
 
       {!compact && <QuantityDisplay quantity={item.quantity} unit={item.unit} size={23} />}
+      {/* "about 32 patties" under "4.2 kg": the portion is a way of reading
+          the amount, never a second amount (ADR-038). */}
+      {!compact && item.portion && (
+        <span className="text-[var(--app-text-secondary)] text-[12px] leading-[15px] truncate w-full" data-tile-portion>
+          {formatWithPortion(item.quantity, item.unit, item.portion)}
+        </span>
+      )}
 
       {subtitle && (
         <span className="text-[var(--app-text-muted)] text-[12px] leading-[15px] truncate w-full">

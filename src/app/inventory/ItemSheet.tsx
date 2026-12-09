@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Droplet, Trash2 } from 'lucide-react';
 import { Dialog, viewport } from '../ui';
 import { useBackHandler } from '../lib/navigation';
-import { formatQuantityLabel, isLowStock } from '../lib/inventory';
+import { formatQuantityLabel, formatWithPortion, isLowStock } from '../lib/inventory';
 import type { StockItem, StockMovement, StockMovementReason } from '../types';
 import type { StockTakeLine } from './StockTakeScreen';
 import { StockIcon } from './icons';
@@ -73,6 +73,11 @@ export function ItemSheet(props: ItemSheetProps) {
       description={current && (
         <span className="inline-flex items-baseline gap-[10px]">
           <QuantityDisplay quantity={current.quantity} unit={current.unit} size={30} />
+          {current.portion && (
+            <span className="text-[var(--app-text-secondary)] text-[15px]" data-sheet-portion>
+              — {formatWithPortion(current.quantity, current.unit, current.portion)}
+            </span>
+          )}
           {isLowStock(current) && (
             <span className="text-[12px] font-semibold uppercase tracking-[0.5px]" style={{ color: DANGER }}>
               Low
@@ -209,7 +214,7 @@ export function UseUpPanel({
 }) {
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState<'waste' | 'correction'>('waste');
-  const value = quantityFrom(amount, item.unit) ?? 0;
+  const value = quantityFrom(amount, item.unit, item.portion) ?? 0;
   const after = item.quantity - value;
 
   const commit = () => {
@@ -225,6 +230,7 @@ export function UseUpPanel({
         value={amount}
         onChange={setAmount}
         unit={item.unit}
+        portion={item.portion}
         onEnter={commit}
         dataAttrs={{ 'data-use-up-input': true }}
       />
@@ -272,7 +278,7 @@ function CountPanel({ item, onSave }: { item: StockItem; onSave: (counted: numbe
   const [typed, setTyped] = useState<string | null>(null);
   const text = typed ?? String(item.quantity);
   // "4.2kg" counts as 4,200 g: whatever the shelf is weighed in, typed as read.
-  const parsedCount = quantityFrom(text, item.unit);
+  const parsedCount = quantityFrom(text, item.unit, item.portion);
   const valid = parsedCount !== null;
   const counted = parsedCount ?? 0;
   const variance = valid ? counted - item.quantity : 0;
@@ -293,6 +299,7 @@ function CountPanel({ item, onSave }: { item: StockItem; onSave: (counted: numbe
         onFocus={e => e.target.select()}
         onChange={setTyped}
         unit={item.unit}
+        portion={item.portion}
         onEnter={save}
         dataAttrs={{ 'data-count-input': true }}
       />
