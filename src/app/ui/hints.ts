@@ -112,6 +112,9 @@ export const HINT = {
   wipeData: 'Permanently deletes data. This cannot be undone, and there is no copy kept.',
   showInOrderMode: 'Show this item on the ordering screen. Turn it off to retire something without losing its sales history.',
   dealContents: 'What the customer gets in this deal. The price is worked out from the items inside it.',
+  addOn: 'Make this an extra that goes on another item — extra cheese, an extra patty. It leaves the ordering grid and is offered by tapping a burger in the order instead. What it takes off the shelf is set in Assign Stock, like any item.',
+  addOnFor: 'Which items this extra can go on. Leave every one off to offer it on everything that is not a deal.',
+  patties: 'How many patties are in one of these, so the board can count singles and doubles for the grill. Leave it on — for anything that is not a burger.',
   reorderCategories: 'Drag to change the order the categories appear in on the ordering screen.',
 } as const;
 

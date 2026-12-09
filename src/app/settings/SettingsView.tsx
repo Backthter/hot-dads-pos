@@ -534,6 +534,14 @@ function MenuItemRow({
   const [openDeal, setOpenDeal] = useState(false);
   const isDeal = isDealItem(item, categories);
   const components = menuItems.filter(mi => mi.id !== item.id && !mi.dealItems?.length);
+  // What an add-on can be offered on: anything that is neither a deal nor an
+  // add-on itself (D7).
+  const offerable = menuItems.filter(mi => mi.id !== item.id && !mi.addOn && !isDealItem(mi, categories));
+  const offeredOn = item.addOn?.for ?? [];
+  const toggleOffered = (id: string) => {
+    const next = offeredOn.includes(id) ? offeredOn.filter(x => x !== id) : [...offeredOn, id];
+    onUpdate({ addOn: next.length > 0 ? { for: next } : {} });
+  };
   const suggested = componentsTotal(item, menuItems);
 
   return (
@@ -608,6 +616,40 @@ function MenuItemRow({
           onAssignStock={onAssignStock}
         />
 
+        {/* Deals take neither: an add-on cannot go on a deal (D7), and a deal's
+            patties come from what is inside it. */}
+        {!isDeal && (
+          <Tooltip label={HINT.addOn}>
+            <span className="flex items-center gap-[7px]">
+              <span className="text-[var(--app-text-secondary)] text-[13px] font-semibold">Add-on</span>
+              <Toggle
+                size="sm"
+                checked={Boolean(item.addOn)}
+                onChange={on => onUpdate({ addOn: on ? {} : undefined })}
+                label={`${item.name} is an add-on`}
+              />
+            </span>
+          </Tooltip>
+        )}
+        {!isDeal && (
+          <Tooltip label={HINT.patties}>
+            <span className="flex items-center gap-[7px]" data-patties={item.id}>
+              <span className="text-[var(--app-text-secondary)] text-[13px] font-semibold">Patties</span>
+              <SegmentedControl
+                size="sm"
+                value={item.patties === undefined ? 'none' : String(item.patties)}
+                onChange={v => onUpdate({ patties: v === 'none' ? undefined : Number(v) })}
+                options={[
+                  { value: 'none', label: '—' },
+                  { value: '1', label: '1' },
+                  { value: '2', label: '2' },
+                  { value: '3', label: '3' },
+                ]}
+              />
+            </span>
+          </Tooltip>
+        )}
+
         {isDeal && (
           <Button
             variant="quiet"
@@ -623,6 +665,35 @@ function MenuItemRow({
           </Button>
         )}
       </div>
+
+      {item.addOn && !isDeal && (
+        <div className="flex items-center gap-[6px] flex-wrap" data-offered-on={item.id}>
+          <Tooltip label={HINT.addOnFor}>
+            <span className="text-[var(--app-text-muted)] text-[11px] font-bold uppercase tracking-[0.7px] mr-[4px]">
+              Offered on
+            </span>
+          </Tooltip>
+          <Button
+            variant="quiet"
+            size="sm"
+            active={offeredOn.length === 0}
+            onClick={() => onUpdate({ addOn: {} })}
+          >
+            All
+          </Button>
+          {offerable.map(mi => (
+            <Button
+              key={mi.id}
+              variant="quiet"
+              size="sm"
+              active={offeredOn.includes(mi.id)}
+              onClick={() => toggleOffered(mi.id)}
+            >
+              {mi.name}
+            </Button>
+          ))}
+        </div>
+      )}
 
       <AnimatePresence initial={false}>
         {isDeal && openDeal && (

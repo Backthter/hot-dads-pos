@@ -37,6 +37,7 @@ import {
   addOnsFor, groupLines, lineKey, stockUsageForCart, voidInLists, withLineAdded, withLineRemoved,
 } from './src/app/lib/orders';
 import { isDealItem } from './src/app/lib/menu';
+import { formatTicket } from './src/print/printTicket';
 import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
 import { resolveScope, type Scope } from './src/app/analytics/scope';
@@ -2449,6 +2450,21 @@ check('cart: another cheese on the Classic adds to its line',
 check('cart: a cheesy Classic uses two slices',
   stockUsageForCart([cartLine('m-classic'), cartLine('m-xcheese', 'm-classic')],
     demoMenu, demoForStock.stockAssignments).get('s-cheese'), 2);
+
+/* --------------------------------------------- an add-on, on the printout */
+// Rung up as Classic, Coke, then cheese on the Classic. The printed ticket puts
+// the cheese under the Classic; at the bottom under the Coke is the wrong answer.
+const printed = formatTicket(order({
+  items: [
+    { ...line('m-classic', 'Classic Burger', 1, 500) },
+    { ...line('m-coke', 'Coke', 1, 120) },
+    { ...line('m-xcheese', 'Extra cheese', 1, 80), addOnTo: 'm-classic' },
+  ],
+  subtotal: 700, total: 700,
+})).split('\n');
+const at = (needle: string) => printed.findIndex(l => l.includes(needle));
+check('print: the cheese is under its burger', at('Extra cheese'), at('Classic Burger') + 1);
+check('  and not at the bottom under the Coke', at('Extra cheese') > at('Coke'), false);
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);

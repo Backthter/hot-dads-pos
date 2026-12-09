@@ -1,5 +1,6 @@
 import type { Order, CartItem } from '../app/types';
 import { invoke } from '@tauri-apps/api/core';
+import { groupLines } from '../app/lib/orders';
 
 const LINE = '─'.repeat(42);
 const DOUBLE_LINE = '═'.repeat(42);
@@ -36,8 +37,12 @@ export function formatTicket(order: Order, options: TicketOptions | string = {})
   lines.push('');
   lines.push(LINE);
 
-  for (const item of order.items) {
-    lines.push(formatItem(item));
+  // Each burger, then what goes on it. Printed in cart order, an extra cheese
+  // added last lands at the bottom of the ticket under the Coke, and the grill
+  // has to guess which burger it was for (ADR-031).
+  for (const { line, addOns } of groupLines(order.items)) {
+    lines.push(formatItem(line));
+    for (const addOn of addOns) lines.push(formatAddOn(addOn));
   }
 
   if (order.notes) {
@@ -67,6 +72,14 @@ export function formatTicket(order: Order, options: TicketOptions | string = {})
   lines.push('');
 
   return lines.join('\n');
+}
+
+/** An add-on, indented under its burger and priced on its own line. */
+function formatAddOn(item: CartItem): string {
+  const price = item.price * item.quantity;
+  const label = `    + ${item.quantity} ${item.name}`;
+  const name = label.length > 30 ? label.slice(0, 28) + '..' : label;
+  return `${name.padEnd(30, ' ')}${`Rs ${price.toFixed(0)}`.padStart(10, ' ')}`;
 }
 
 function formatItem(item: CartItem): string {
