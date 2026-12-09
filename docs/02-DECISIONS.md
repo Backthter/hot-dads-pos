@@ -1905,3 +1905,28 @@ patties, and a feature that cannot say so gets switched off. *Disabling the
 target when a ticket does not fit whole* — the old opacity, with a better number.
 *Gating it behind `can.grillBoard`* — there is no capability seam (the prompt's
 A8); it ships ungated.
+
+---
+
+## ADR-040 — A category reorder is one undo step, committed on Done
+
+**Status:** accepted · 2026-12 · Phase 4 · `V1-PERSONAL.md` 4.7
+
+**Context:** `CategoryReorderList` called `reorderCategory(dragged, target)` on
+every pointer move that crossed a row. Each call wrote the real order and
+recorded an undo step. So the till's category tabs shuffled live while
+somebody was dragging in Settings, and undoing one drag took as many presses as
+rows the finger had crossed — with the intermediate orders, which nobody chose,
+on the stack between them.
+
+**Decision:** The drag reorders a **draft** held by `MenuSettings` (the pure
+`reorder(items, from, to)` in `lib/menu.ts`). **Done** commits it once through
+`useMenu.setCategoryOrder(ids)`, which records one step, *Reordered the
+categories*, and records nothing when the order is unchanged. Back discards the
+draft. `setCategoryOrder` ignores ids it does not know and keeps categories it
+was not given after the rest, so a category that appears mid-drag is not lost.
+`reorderCategory` is removed; nothing else called it.
+
+**Rejected:** *Committing on pointer-up* — better than every move, but a
+reordering session of three drags would still be three undo steps for one
+intention, and the till would still change while Settings was open.
