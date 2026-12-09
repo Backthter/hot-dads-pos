@@ -179,11 +179,15 @@ export function useSettings(currentView: View) {
     }
   }, [autoPrint, printerName]);
 
-  const printReorderList = useCallback(async (lines: string[]) => {
+  /**
+   * A list on the receipt printer. The reorder sheet's, and since 1E the prep
+   * list's too — one path, so both print the same way and fail the same way.
+   */
+  const printReorderList = useCallback(async (lines: string[], title = 'REORDER LIST') => {
     try {
       const body = [
         '='.repeat(42),
-        '              REORDER LIST',
+        `${' '.repeat(Math.max(0, Math.floor((42 - title.length) / 2)))}${title}`,
         '='.repeat(42),
         '',
         new Date().toLocaleString(),

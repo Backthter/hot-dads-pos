@@ -18,6 +18,7 @@ import {
 } from './src/app/analytics/forecast';
 import type { ComparableBasis, Projection } from './src/app/analytics/forecast';
 import { describeBasis, describePace } from './src/app/analytics/tabs/PacePanel';
+import { basisFromKey, basisKey, prepPrintLines } from './src/app/inventory/PrepSheet';
 import { buildMovement, effectiveMovements, postMovements } from './src/app/lib/inventory';
 import {
   allEvents, costEntryIsCoherent, costsFiledAgainstEvent, costsForEvent, describeCostItems,
@@ -2793,6 +2794,42 @@ console.log('\nPrep list');
   check('prep: a weekday with no sessions → too few',
     prep(0.8, { kind: 'weekday', day: unseen }), { kind: 'tooFew', basis: { kind: 'weekday', day: unseen }, have: 0 });
   check('prep: demand counts the oversold once more', sessionDemand(prepOrders, 'ps0').get('pb'), 13);
+}
+
+/* ---------------------------------------------------- prep sheet (1E, Task 5) */
+console.log('\nPrep sheet');
+{
+  check('prep sheet: basis keys round-trip', [
+    basisFromKey(basisKey({ kind: 'all' })), basisFromKey(basisKey({ kind: 'weekday', day: 6 })),
+    basisFromKey(basisKey({ kind: 'event', eventId: 'evt:x' }))],
+  [{ kind: 'all' }, { kind: 'weekday', day: 6 }, { kind: 'event', eventId: 'evt:x' }]);
+  // What is printed, for a list of one item and two ingredients: the
+  // suggested figure, and a dash rather than "0 pcs" where nothing is short.
+  const printed = prepPrintLines({
+    kind: 'list', basis: { kind: 'all' }, sessions: 8,
+    items: [{ menuItem: { id: 'b', name: 'Burger', price: 1, showInOrderMode: true, category: 'x' }, typical: 11, suggested: 13 }],
+    ingredients: [
+      { stockItem: { id: 'p', name: 'Patty', quantity: 6, unit: 'pcs', lowStockThreshold: 0, costPerUnit: 1 }, needed: 13, have: 6, short: 7 },
+      { stockItem: { id: 'n', name: 'Bun', quantity: 20, unit: 'pcs', lowStockThreshold: 0, costPerUnit: 1 }, needed: 13, have: 20, short: 0 },
+    ],
+  }, 0.8, 'Recent sessions');
+  check('prep sheet: printed lines', printed, [
+    'For one service, like Recent sessions', 'p80 of 8 sessions', '', 'Burger: 13', '',
+    'INGREDIENTS (need / have / short)',
+    'Patty: 13 pcs / 6 pcs / 7 pcs',
+    'Bun: 13 pcs / 20 pcs / -']);
+  check('prep sheet: too few prints nothing', prepPrintLines({ kind: 'tooFew', basis: { kind: 'all' }, have: 2 }, 0.8, 'x'), []);
+  // On the demo: twelve ended sessions, so "Recent sessions" has its eight,
+  // and p95 asks for at least as much of everything as p50 — and more in all.
+  const demoPrep = (p: number) => {
+    const l = prepList({
+      menuItems: demoForStock.menuItems, assignments: demoForStock.stockAssignments,
+      stockItems: demoForStock.stockItems, orders: demoForStock.orders,
+      sessions: demoForStock.tradingSessions, basis: { kind: 'all' }, p,
+    });
+    return l.kind === 'list' ? l.items.reduce((n, r) => n + r.suggested, 0) : null;
+  };
+  check('prep: demo p95 total above p50 total', (demoPrep(0.95) ?? 0) > (demoPrep(0.5) ?? Infinity), true);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);

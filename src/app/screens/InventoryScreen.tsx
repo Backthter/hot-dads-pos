@@ -1,6 +1,7 @@
 import { ScreenShell } from '../components/ScreenShell';
 import { InventoryView } from '../inventory/InventoryView';
 import type { MenuHandle, StockHandle } from '../state';
+import type { Order, TradingEvent, TradingSession } from '../types';
 
 /**
  * Inventory.
@@ -12,7 +13,11 @@ import type { MenuHandle, StockHandle } from '../state';
 export interface InventoryScreenProps {
   menu: MenuHandle;
   stock: StockHandle;
-  onPrintReorder: (lines: string[]) => void;
+  onPrintReorder: (lines: string[], title?: string) => void;
+  /** For the prep list (1E). */
+  orders: Order[];
+  sessions: TradingSession[];
+  events: TradingEvent[];
   onOtherBoard: () => void;
   /** A menu item to open Recipes on, arrived at from the Settings menu row. */
   assignTarget?: string | null;
@@ -21,7 +26,7 @@ export interface InventoryScreenProps {
 }
 
 export function InventoryScreen({
-  menu, stock, onPrintReorder, onOtherBoard, assignTarget, onAssignTargetTaken,
+  menu, stock, onPrintReorder, orders, sessions, events, onOtherBoard, assignTarget, onAssignTargetTaken,
 }: InventoryScreenProps) {
   return (
 
@@ -38,6 +43,9 @@ export function InventoryScreen({
       onUndoMovement={stock.actions.undoMovement}
       onStockTake={stock.actions.stockTake}
       onPrintReorder={onPrintReorder}
+      orders={orders}
+      sessions={sessions}
+      events={events}
       onDrainStock={stock.actions.drainStock}
       assignTarget={assignTarget}
       onAssignTargetTaken={onAssignTargetTaken}

@@ -68,6 +68,7 @@ export const HINT = {
   undoMovement: 'Put this back the way it was. The correction is recorded rather than the original being erased, so the shelf and the history always agree.',
   stockTake: 'Count the whole shelf in one go. The difference against what the app expected is the useful part — it is where waste and over-portioning show up. To count one item, tap it and use Count.',
   reorderList: 'Everything that has run low or is about to, rounded up to whole packets, ready to print or take to the wholesaler.',
+  prepList: 'How much of each thing to bring for one service, from what sessions like it were asked for, and what that needs from the shelf. Ready to print.',
   lowStockBadge: 'These have fallen to or below the level you set as low.',
   costPerUnit: 'What one unit costs you. Updated automatically whenever you record what a delivery cost, so your margins stay honest without anyone maintaining them.',
   packetCost: 'What one whole packet costs. Receiving three packets then works out the delivery cost on its own. Set it in the item’s Edit, with the packet size.',
