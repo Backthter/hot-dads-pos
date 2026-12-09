@@ -11,7 +11,7 @@ import {
   SectionTheme, Tooltip, alpha, capitalizeFirst, useReducedMotion,
 } from '../ui';
 import { withDisplayNumbers } from '../lib/sessions';
-import { addOnsFor, groupLines, lineKey } from '../lib/orders';
+import { addOnsFor, describeTally, groupLines, lineKey, ticketTally } from '../lib/orders';
 import { isDealItem } from '../lib/menu';
 import type { MenuHandle, OrdersHandle } from '../state';
 import type { MenuItem, Order, StockItem } from '../types';
@@ -509,6 +509,15 @@ export function OrderModeScreen({
                 className="absolute inset-0 bg-transparent text-[var(--app-order-text)] placeholder:text-[var(--app-text-muted)] font-['Segoe_UI',sans-serif] text-[14px] px-[14px] py-[8px] focus:outline-none rounded-[10px]"
               />
             </div>
+
+            {/* What this order is for the grill, in the same words the board
+                will use once it is rung up — the same function, so the two
+                cannot disagree. */}
+            {orders.state.cart.length > 0 && (
+              <p className="text-[var(--app-text-muted)] text-[12.5px] text-center shrink-0 -mb-[4px]" data-cart-tally>
+                {describeTally(ticketTally(orders.state.cart, menu.state.menuItems))}
+              </p>
+            )}
 
             {/* Payment buttons — an edit session writes back to its original order */}
             <div className="grid grid-cols-2 gap-[8px] shrink-0">
