@@ -33,6 +33,8 @@ import { chargeDetail, kindLabel } from './src/app/analytics/MoneyLedger';
 import { crossingLabel, sessionDay } from './src/app/analytics/tabs/FinanceTable';
 import { presetGroup, undoPartner, visibleStockRows } from './src/app/analytics/StockHistory';
 import { buildDemoSnapshot } from './demo/data';
+import { voidInLists } from './src/app/lib/orders';
+import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
 import { resolveScope, type Scope } from './src/app/analytics/scope';
 import {
@@ -2320,6 +2322,45 @@ check('the crossing carries its session', market.crossing.order?.sessionId, 'sun
   check('demo finance rows: count unchanged by D7', rows.length, 20);
   check('  identical to before D7', [json.length, hash], [22379, 2462378797]);
 }
+
+/* ======================================== Phase 1F · the board and the counter */
+
+/* --------------------------------------------------- a void takes its edit */
+// Three live orders, #01 #02 #03. #02 is open for editing in parked session
+// "edit-o2"; parked session "A" is somebody else's cart.
+const vOrders = [1, 2, 3].map(n => order({
+  id: `o${n}`, seq: n, orderNumber: `0${n}`, timestamp: T + n * 60_000,
+  items: [line('a', 'Burger', 1, 100)], subtotal: 100, total: 100,
+}));
+const vParked = [
+  { id: 'edit-o2', label: '02', cart: [], notes: '', lastModified: T, editingOrderId: 'o2' },
+  { id: 'A', label: 'A', cart: [line('a', 'Burger', 2, 100)], notes: '', lastModified: T },
+];
+const voided = voidInLists(vOrders, vParked, 'o2', T + HOUR);
+check('void: the edit open on the order goes with it', voided.parked.map(s => s.id), ['A']);
+check('  another customer\u2019s cart is untouched', voided.parked[0], vParked[1]);
+check('void: the order keeps its row, voided', voided.orders.find(o => o.id === 'o2')?.voidedAt, T + HOUR);
+// #03 closes up to #02; the voided one keeps the number it had.
+check('void: the live orders renumber around it', voided.orders.map(o => o.orderNumber), ['01', '02', '02']);
+// Undo restores the list from before; voidStats then counts nothing, and redo
+// puts back exactly one — never two.
+check('void → undo → redo counts it once',
+  [voidStats(voided.orders).voided, voidStats(vOrders).voided, voidStats(voided.orders).voided], [1, 0, 1]);
+check('void: no edit open leaves the parked list as it was',
+  voidInLists(vOrders, [vParked[1]], 'o1', T).parked, [vParked[1]]);
+
+/* --------------------------------------------------- the Void target */
+// A 225 × 180 ticket at (300, 200), no shift, a 1440 × 900 screen. The disc is
+// 52 across, 20 clear on both axes: left = 300 − 20 − 52 = 228, top = 200 +
+// 180 + 20 = 400.
+const ticketRect = { left: 300, top: 200, width: 225, height: 180 };
+const voidRect = voidTargetRect(ticketRect, { x: 0, y: 0 }, { width: 1440, height: 900 });
+check('void target sits on the bottom-left diagonal', [voidRect.left, voidRect.top], [228, 400]);
+check('  releasing on it is over it', isOver({ x: 254, y: 426 }, voidRect), true);
+check('  releasing on the ticket is not', isOver({ x: 400, y: 300 }, voidRect), false);
+// A ticket at the bottom-left corner: the disc is kept 10 inside the screen.
+const cornered = voidTargetRect({ left: 5, top: 700, width: 225, height: 180 }, { x: 0, y: 0 }, { width: 1440, height: 900 });
+check('  and is kept on screen', [cornered.left, cornered.top], [10, 900 - 10 - 52]);
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);

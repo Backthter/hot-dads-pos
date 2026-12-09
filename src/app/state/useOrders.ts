@@ -7,8 +7,8 @@ import {
   computeTotals,
   formatOrderNumber,
   newOrderId,
-  renumberOrders,
   liveOrderCount,
+  voidInLists,
 } from '../lib/orders';
 import type { StateCore } from './core';
 import type { StockChange } from './useStock';
@@ -701,25 +701,41 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
    * someone tidied the board, and left the stock ledger holding a deduction
    * whose order no longer existed.
    */
-  const voidOrder = useCallback(async (orderId: string, reason?: string) => {
-    if (pendingDeleteId === orderId) {
-      const target = snapshot.current.orders.find(o => o.id === orderId);
-      if (!target || target.voidedAt) {
-        setPendingDeleteId(null);
-        return;
-      }
+  /**
+   * Voids at once. The hover button's arm-then-confirm lives in `voidOrder`;
+   * the ticket menu and Order Mode call this directly, because a release on the
+   * Void target *is* the confirmation and undo is the safety net (ADR-030).
+   *
+   * Returns the order number it voided, or null when there was nothing to void,
+   * so a caller can name the ticket in its toast.
+   */
+  const commitVoid = useCallback(async (orderId: string, reason?: string): Promise<string | null> => {
+    const target = snapshot.current.orders.find(o => o.id === orderId);
+    if (!target || target.voidedAt) {
+      setPendingDeleteId(null);
+      return null;
+    }
+    {
       const beforeOrders = snapshot.current.orders;
+      const beforeParked = snapshot.current.parkedSessions;
       const beforeCounter = orderCounter;
+      const editSession = beforeParked.find(s => s.editingOrderId === orderId);
 
       returnStockForCart(target.items, target.id, `Void of order #${target.orderNumber}`);
-      const voided: Order = { ...target, voidedAt: Date.now(), voidReason: reason };
-      const remaining = renumberOrders(
-        snapshot.current.orders.map(o => (o.id === orderId ? voided : o))
-      );
+      const { orders: remaining, parked: parkedAfter } = voidInLists(
+        beforeOrders, beforeParked, orderId, Date.now(), reason);
       const nextCounter = liveOrderCount(remaining) + 1;
       setOrders(remaining);
       setOrderCounter(nextCounter);
       setPendingDeleteId(null);
+      // The edit that was open on this order goes with it — see `voidInLists`.
+      // Only touch the parked list when there was one, so a plain void does not
+      // churn every parked cart's identity for nothing.
+      if (editSession) {
+        setParkedSessions(parkedAfter);
+        setActiveSessionId(curr => (curr === editSession.id ? '' : curr));
+        setCashReceived('');
+      }
 
       /**
        * Undoing a void is not simply putting the row back. Voiding gave the
@@ -740,6 +756,12 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
        * its own bookkeeping. Marking them `reversed` would hide a sale that
        * genuinely happened from consumption and food cost.
        */
+      /*
+       * The edit session, when there was one, is restored and removed in this
+       * same entry. Undo without it would put the order back on the board with
+       * no edit open — fine — but redo without it would void the order and
+       * leave a restored edit tab pointing at a ticket that is gone.
+       */
       history.record({
         label: `Voided order #${target.orderNumber}`,
         scope: 'board',
@@ -747,26 +769,38 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
         undo: () => {
           setOrders(beforeOrders);
           setOrderCounter(beforeCounter);
+          if (editSession) setParkedSessions(beforeParked);
           deductStockForCart(target.items, target.id, `Void of #${target.orderNumber} undone`);
         },
         redo: () => {
           setOrders(remaining);
           setOrderCounter(nextCounter);
+          if (editSession) {
+            setParkedSessions(parkedAfter);
+            setActiveSessionId(curr => (curr === editSession.id ? '' : curr));
+          }
           returnStockForCart(target.items, target.id, `Void of order #${target.orderNumber}`);
         },
       });
 
       await saveImmediate({ orders: remaining, orderCounter: nextCounter });
+      return target.orderNumber;
+    }
+  }, [
+    snapshot, orderCounter, returnStockForCart, deductStockForCart, history, saveImmediate,
+  ]);
+
+  /** The hover button: the first press arms, a second within three seconds voids. */
+  const voidOrder = useCallback(async (orderId: string, reason?: string) => {
+    if (pendingDeleteId === orderId) {
+      await commitVoid(orderId, reason);
     } else {
       setPendingDeleteId(orderId);
       setTimeout(() => {
         setPendingDeleteId(curr => (curr === orderId ? null : curr));
       }, VOID_ARM_MS);
     }
-  }, [
-    pendingDeleteId, snapshot, orderCounter, returnStockForCart, deductStockForCart,
-    history, saveImmediate,
-  ]);
+  }, [pendingDeleteId, commitVoid]);
 
   /** Routes a ticket action-menu gesture to the right handler. */
   const handleTicketAction = useCallback((orderId: string, action: TicketAction) => {
@@ -874,6 +908,7 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
       moveOrder,
       startEditingOrder,
       voidOrder,
+      commitVoid,
       handleTicketAction,
     },
   };

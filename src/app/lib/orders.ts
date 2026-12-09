@@ -5,6 +5,7 @@ import type {
   MenuItem,
   MenuItemStockAssignment,
   Order,
+  ParkedSession,
   StockItem,
 } from '../types';
 
@@ -122,6 +123,31 @@ export function renumberOrders(orders: Order[]): Order[] {
     const seq = numbered.get(order.id);
     return seq === undefined ? order : { ...order, seq, orderNumber: formatOrderNumber(seq) };
   });
+}
+
+/**
+ * The order list and the parked list after a void, computed together.
+ *
+ * A ticket open for editing has a parked session pointing at it through
+ * `editingOrderId`. Voiding the order and leaving that session behind left an
+ * *Editing* ring on a ticket that was no longer on the board, and a parked tab
+ * whose checkout would have written the voided order back as live. The two
+ * lists change in one step, so the undo entry that restores one restores both.
+ * Any other parked session — another customer's cart — is untouched.
+ */
+export function voidInLists(
+  orders: Order[],
+  parked: ParkedSession[],
+  orderId: string,
+  now: number,
+  reason?: string,
+): { orders: Order[]; parked: ParkedSession[] } {
+  return {
+    orders: renumberOrders(
+      orders.map(o => (o.id === orderId ? { ...o, voidedAt: now, voidReason: reason } : o)),
+    ),
+    parked: parked.filter(s => s.editingOrderId !== orderId),
+  };
 }
 
 /** How many orders count towards the sequence. Voids do not. */

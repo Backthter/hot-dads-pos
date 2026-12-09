@@ -10,7 +10,7 @@ import {
 import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import { Ban, BellRing, CheckCircle2, Flame, Pencil, RotateCcw } from 'lucide-react';
-import { viewport, type Rect } from '../ui/geometry';
+import { pointerPoint, viewport, type Rect } from '../ui/geometry';
 
 export type TicketAction = 'completed' | 'grill' | 'ready' | 'edit' | 'preparing';
 
@@ -194,6 +194,44 @@ function prefersReducedMotion() {
 
 const DENIED_COLOR = '#F9624E';
 
+/**
+ * Where the Void target sits: on the ticket's bottom-left diagonal, a disc
+ * clear of the ticket by `TARGET_GAP` on both axes and kept on screen.
+ *
+ * Not a fifth swipe direction (ADR-030). The four directions are *moves* —
+ * each one puts the ticket in another section — and a void is not a move, so
+ * it is a place you release on rather than a way you flick. That also keeps it
+ * out of reach of a sloppy swipe: the diagonal is the one direction
+ * `directionFor` never resolves to.
+ *
+ * `shift` is the slide `layoutTargets` gave the cluster, so the disc moves
+ * with the ticket when the ticket is pushed in from a screen edge.
+ */
+export function voidTargetRect(
+  rect: Rect,
+  shift: { x: number; y: number },
+  view: { width: number; height: number },
+): Rect {
+  const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max);
+  const left = clamp(
+    rect.left + shift.x - TARGET_GAP - DISC,
+    VIEWPORT_PAD,
+    view.width - VIEWPORT_PAD - DISC,
+  );
+  const top = clamp(
+    rect.top + rect.height + shift.y + TARGET_GAP,
+    VIEWPORT_PAD,
+    view.height - VIEWPORT_PAD - DISC,
+  );
+  return { left, top, width: DISC, height: DISC };
+}
+
+/** Whether a point is on a target. A rectangle, not a radius: what you see is what you hit. */
+export function isOver(point: { x: number; y: number }, target: Rect): boolean {
+  return point.x >= target.left && point.x <= target.left + target.width
+    && point.y >= target.top && point.y <= target.top + target.height;
+}
+
 function buzz(pattern: number | number[]) {
   try {
     navigator.vibrate?.(pattern);
@@ -221,9 +259,16 @@ interface PressState {
 export function TicketMenuProvider({
   children,
   onAction,
+  onVoid,
 }: {
   children: ReactNode;
   onAction: (orderId: string, action: TicketAction) => void;
+  /**
+   * Voids the order at once. Deliberately not a `TicketAction`: those move a
+   * ticket between sections, and `handleTicketAction`'s status map must not
+   * gain a key with no status behind it.
+   */
+  onVoid?: (orderId: string) => void;
 }) {
   const [payload, setPayload] = useState<TicketMenuPayload | null>(null);
   const [drag, setDrag] = useState({ x: 0, y: 0 });
@@ -233,6 +278,11 @@ export function TicketMenuProvider({
   const [denied, setDenied] = useState<TicketAction | null>(null);
   /** Fading out. The overlay stops accepting pointers the moment this is set. */
   const [closing, setClosing] = useState(false);
+  /** The pointer is over the Void target, so releasing now voids. */
+  const [voidLit, setVoidLit] = useState(false);
+  const voidLitRef = useRef(false);
+  const onVoidRef = useRef(onVoid);
+  onVoidRef.current = onVoid;
 
   const pressRef = useRef<PressState | null>(null);
   const armedRef = useRef<TicketAction | null>(null);
@@ -258,6 +308,8 @@ export function TicketMenuProvider({
 
   const finishClose = useCallback(() => {
     setPayload(null);
+    setVoidLit(false);
+    voidLitRef.current = false;
     setDrag({ x: 0, y: 0 });
     setArmed(null);
     setDenied(null);
@@ -290,6 +342,21 @@ export function TicketMenuProvider({
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     closeTimerRef.current = window.setTimeout(close, reduceMotion.current ? 60 : 260);
   }, [close, isDisabled]);
+
+  /** Voids the ticket under the menu and closes it. */
+  const commitVoid = useCallback(() => {
+    const current = payloadRef.current;
+    if (!current || !onVoidRef.current) return;
+    buzz([18, 40, 18]);
+    onVoidRef.current(current.orderId);
+    close();
+  }, [close]);
+
+  /** The Void target for the open menu, in overlay space. */
+  const voidRectFor = useCallback((current: TicketMenuPayload): Rect => {
+    const { shift } = layoutTargets(current.rect);
+    return voidTargetRect(current.rect, shift, viewport());
+  }, []);
 
   /** Starts steering the open menu from the current pointer position. */
   const startTracking = useCallback((clientX: number, clientY: number) => {
@@ -324,6 +391,21 @@ export function TicketMenuProvider({
 
       if (!press.tracking) return;
       e.preventDefault();
+
+      // Over the Void target, nothing else is armed: the light shows what a
+      // release does, and a release here voids rather than moving the ticket.
+      const overVoid = Boolean(onVoidRef.current)
+        && isOver(pointerPoint(e), voidRectFor(press.payload));
+      if (overVoid !== voidLitRef.current) {
+        voidLitRef.current = overVoid;
+        setVoidLit(overVoid);
+        if (overVoid) buzz(8);
+      }
+      if (overVoid) {
+        if (armedRef.current) { armedRef.current = null; setArmed(null); }
+        if (deniedRef.current) { deniedRef.current = null; setDenied(null); }
+        return;
+      }
 
       const distance = Math.hypot(dx, dy);
       const blockedNow = deniedRef.current !== null;
@@ -362,6 +444,13 @@ export function TicketMenuProvider({
         if (press.timer) clearTimeout(press.timer);
         pressRef.current = null;
         detach();
+        return;
+      }
+
+      if (press.tracking && onVoidRef.current
+          && isOver(pointerPoint(e), voidRectFor(press.payload))) {
+        press.tracking = false;
+        commitVoid();
         return;
       }
 
@@ -404,7 +493,7 @@ export function TicketMenuProvider({
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerCancel);
     detachWindowListeners.current = detach;
-  }, [commit, close, isDisabled]);
+  }, [commit, close, isDisabled, commitVoid, voidRectFor]);
 
   const beginPress = useCallback((next: TicketMenuPayload, clientX: number, clientY: number) => {
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
@@ -436,13 +525,18 @@ export function TicketMenuProvider({
     attachWindowListeners();
   }, [attachWindowListeners]);
 
-  // Keyboard: escape dismisses, arrows commit.
+  // Keyboard: escape dismisses, arrows commit, Delete or Backspace voids.
   useEffect(() => {
     if (!payload) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         close();
+        return;
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && onVoidRef.current) {
+        e.preventDefault();
+        commitVoid();
         return;
       }
       const map: Record<string, Direction> = {
@@ -458,7 +552,7 @@ export function TicketMenuProvider({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [payload, close, commit]);
+  }, [payload, close, commit, commitVoid]);
 
   useEffect(() => () => {
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
@@ -477,6 +571,9 @@ export function TicketMenuProvider({
           committing={committing}
           closing={closing}
           reduceMotion={reduceMotion.current}
+          voidRect={onVoid ? voidRectFor(payload) : null}
+          voidLit={voidLit}
+          onVoid={commitVoid}
           onDismiss={close}
           onPick={commit}
           onRegrab={(x, y) => {
@@ -584,6 +681,9 @@ function TicketMenuOverlay({
   committing,
   closing,
   reduceMotion,
+  voidRect,
+  voidLit,
+  onVoid,
   onDismiss,
   onPick,
   onRegrab,
@@ -595,6 +695,10 @@ function TicketMenuOverlay({
   committing: TicketAction | null;
   closing: boolean;
   reduceMotion: boolean;
+  /** Null when the board was given no way to void. */
+  voidRect: Rect | null;
+  voidLit: boolean;
+  onVoid: () => void;
   onDismiss: () => void;
   onPick: (action: TicketAction) => void;
   onRegrab: (clientX: number, clientY: number) => void;
@@ -612,11 +716,13 @@ function TicketMenuOverlay({
     : { type: 'spring' as const, stiffness: 700, damping: 38, mass: 0.5 };
 
   /** What the ring is showing: a refusal, an armed action, or nothing. */
-  const ringColor = denied
+  const ringColor = voidLit
     ? DENIED_COLOR
-    : armed
-      ? ACTION_META[armed].color
-      : null;
+    : denied
+      ? DENIED_COLOR
+      : armed
+        ? ACTION_META[armed].color
+        : null;
 
   return (
     <div
@@ -731,6 +837,50 @@ function TicketMenuOverlay({
           </motion.button>
         );
       })}
+
+      {voidRect && (
+        <motion.button
+          type="button"
+          aria-label="Void this order"
+          aria-pressed={voidLit}
+          data-action="void"
+          data-armed={voidLit ? 'true' : 'false'}
+          onPointerDown={e => e.stopPropagation()}
+          onClick={e => {
+            e.stopPropagation();
+            onVoid();
+          }}
+          className="absolute flex items-center justify-center rounded-full select-none"
+          style={{
+            left: voidRect.left,
+            top: voidRect.top,
+            width: voidRect.width,
+            height: voidRect.height,
+            border: `2px solid ${DENIED_COLOR}`,
+            cursor: 'pointer',
+          }}
+          initial={{ opacity: 0, scale: 0.82, x: 12, y: -12 }}
+          animate={{
+            opacity: closing ? 0 : armed ? 0.32 : 1,
+            scale: voidLit ? 1.09 : 1,
+            x: 0,
+            y: 0,
+            backgroundColor: voidLit ? DENIED_COLOR : 'rgba(16,16,20,0.94)',
+            boxShadow: voidLit
+              ? '0 0 0 6px rgba(249,98,78,0.16), 0 10px 26px rgba(249,98,78,0.55)'
+              : '0 6px 18px rgba(0,0,0,0.5)',
+          }}
+          transition={snap}
+        >
+          <Ban size={21} color={voidLit ? '#340a05' : DENIED_COLOR} strokeWidth={2.5} />
+          <span
+            className="absolute -bottom-[19px] left-1/2 -translate-x-1/2 px-[6px] py-[1px] rounded-full font-['Segoe_UI',sans-serif] text-[10px] font-bold uppercase tracking-[0.6px] whitespace-nowrap"
+            style={{ color: voidLit ? '#fff' : DENIED_COLOR, background: voidLit ? DENIED_COLOR : 'rgba(10,10,12,0.88)' }}
+          >
+            Void
+          </span>
+        </motion.button>
+      )}
 
       {/* The ticket, lifted where it already sits — no travel, so the gesture
           starts the instant it appears. */}

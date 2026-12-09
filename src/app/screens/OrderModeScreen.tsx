@@ -36,11 +36,14 @@ export interface OrderModeScreenProps {
   onLogOversell: (menuItem: MenuItem, bottleneckStockItemId: string | undefined) => void;
   onOtherBoard: () => void;
   onOpenInventory: () => void;
+  /** Voids at once and says so; undo is the safety net (ADR-030). */
+  onVoidOrder: (orderId: string) => void;
 }
 
 export function OrderModeScreen({
   orders, menu, lowStockItems, liveSessionId, grillCapacity, activeTaxRate,
   tapToExpandParked, discountRequiresPin, onLogOversell, onOtherBoard, onOpenInventory,
+  onVoidOrder,
 }: OrderModeScreenProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [grillMinimized, setGrillMinimized] = useState(false);
@@ -223,7 +226,26 @@ export function OrderModeScreen({
                       <span className="font-['Segoe_UI',sans-serif] text-[12px] font-bold" style={{ color: STATUS_COLOR.editing }}>
                         Editing order #{orders.state.activeSession?.label} — it keeps its number
                       </span>
-                      <span className="ml-auto">
+                      <span className="ml-auto flex items-center gap-[4px]">
+                        {/*
+                          Voiding the order being edited takes the edit with it,
+                          in the same undo step — see `voidInLists`. Here because
+                          an edit is often opened *to* find out the order was a
+                          mistake, and walking back to the board to void it from
+                          a ticket the kitchen is still looking at is the long way.
+                        */}
+                        <Button
+                          variant="quiet"
+                          size="sm"
+                          tone={DANGER}
+                          onClick={() => {
+                            const id = orders.state.activeSession?.editingOrderId;
+                            if (id) onVoidOrder(id);
+                          }}
+                          data-void-editing-order
+                        >
+                          Void this order
+                        </Button>
                         <Button
                           variant="quiet"
                           size="sm"
