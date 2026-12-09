@@ -204,6 +204,46 @@ export function groupLines(lines: CartItem[]): { line: CartItem; addOns: CartIte
   return [...grouped, ...orphans];
 }
 
+/**
+ * The cart with one more of this item on the line it belongs to.
+ *
+ * `addOnTo` decides the line: the same add-on on two different burgers is two
+ * lines (`lineKey`). Pure, so the cart's rules can be checked without React.
+ */
+export function withLineAdded(cart: CartItem[], item: MenuItem, addOnTo?: string): CartItem[] {
+  const key = lineKey({ menuItemId: item.id, addOnTo });
+  if (cart.some(l => lineKey(l) === key)) {
+    return cart.map(l => (lineKey(l) === key ? { ...l, quantity: l.quantity + 1 } : l));
+  }
+  return [...cart, {
+    menuItemId: item.id,
+    name: item.name,
+    price: item.price,
+    quantity: 1,
+    dealItems: item.dealItems,
+    ...(addOnTo ? { addOnTo } : {}),
+  }];
+}
+
+/**
+ * The cart with one fewer on the line `key` names (ADR-031, D6).
+ *
+ * A line that reaches zero goes. When that line is a parent, its add-on lines
+ * go with it in the same step — a cheese with no burger under it is not
+ * something the kitchen can make, and leaving it would charge for it. Taking a
+ * parent from 2 to 1 leaves its add-ons alone: *2 Classic + 1 Extra cheese* to
+ * *1 Classic + 1 Extra cheese* is still a cheesy Classic.
+ */
+export function withLineRemoved(cart: CartItem[], key: string): CartItem[] {
+  const line = cart.find(l => lineKey(l) === key);
+  if (!line) return cart;
+  if (line.quantity > 1) {
+    return cart.map(l => (lineKey(l) === key ? { ...l, quantity: l.quantity - 1 } : l));
+  }
+  const goneParent = line.addOnTo ? null : line.menuItemId;
+  return cart.filter(l => lineKey(l) !== key && !(goneParent && l.addOnTo === goneParent));
+}
+
 /** How many orders count towards the sequence. Voids do not. */
 export function liveOrderCount(orders: Order[]): number {
   return orders.reduce((n, order) => (order.voidedAt ? n : n + 1), 0);

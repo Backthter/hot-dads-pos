@@ -33,7 +33,9 @@ import { chargeDetail, kindLabel } from './src/app/analytics/MoneyLedger';
 import { crossingLabel, sessionDay } from './src/app/analytics/tabs/FinanceTable';
 import { presetGroup, undoPartner, visibleStockRows } from './src/app/analytics/StockHistory';
 import { buildDemoSnapshot } from './demo/data';
-import { addOnsFor, groupLines, lineKey, voidInLists } from './src/app/lib/orders';
+import {
+  addOnsFor, groupLines, lineKey, stockUsageForCart, voidInLists, withLineAdded, withLineRemoved,
+} from './src/app/lib/orders';
 import { isDealItem } from './src/app/lib/menu';
 import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
@@ -2418,6 +2420,35 @@ check('demo: the add-on lines are worth Rs 1,150', addOnValue, 1150);
 check('demo: takings rose by exactly that', demoTotals.netRevenue, 400809 + 1150);
 check('demo: an extra patty on a Classic exists',
   demoForStock.orders.some(o => o.items.some(i => i.menuItemId === 'm-xpatty' && i.addOnTo === 'm-classic')), true);
+
+/* ------------------------------------------------------ add-ons in the cart */
+// 2 Classic, a cheese and a patty on the Classic, a Coke.
+const cartWith = [
+  { ...cartLine('m-classic'), quantity: 2 }, cartLine('m-xcheese', 'm-classic'),
+  cartLine('m-xpatty', 'm-classic'), cartLine('m-coke'),
+];
+const keysOf = (c: CartItem[]) => c.map(l => `${lineKey(l)}×${l.quantity}`);
+check('cart: 2 → 1 Classic leaves its add-ons alone',
+  keysOf(withLineRemoved(cartWith, 'm-classic|')),
+  ['m-classic|×1', 'm-xcheese|m-classic×1', 'm-xpatty|m-classic×1', 'm-coke|×1']);
+check('cart: the last Classic takes its add-ons with it',
+  keysOf(withLineRemoved(withLineRemoved(cartWith, 'm-classic|'), 'm-classic|')), ['m-coke|×1']);
+check('cart: removing an add-on leaves its burger',
+  keysOf(withLineRemoved(cartWith, 'm-xcheese|m-classic')),
+  ['m-classic|×2', 'm-xpatty|m-classic×1', 'm-coke|×1']);
+// The same add-on on two burgers is two lines; the old menuItemId match would
+// have put the Deluxe's cheese on the Classic's line as ×2.
+const twoCheeses = withLineAdded(withLineAdded(cartWith, dm('m-deluxe')), dm('m-xcheese'), 'm-deluxe');
+check('cart: cheese on a Deluxe is its own line',
+  keysOf(twoCheeses).filter(k => k.startsWith('m-xcheese')), ['m-xcheese|m-classic×1', 'm-xcheese|m-deluxe×1']);
+check('cart: another cheese on the Classic adds to its line',
+  keysOf(withLineAdded(cartWith, dm('m-xcheese'), 'm-classic')).find(k => k.startsWith('m-xcheese')),
+  'm-xcheese|m-classic×2');
+// An add-on line is a line: its stock is its own recipe. One Classic with one
+// extra cheese takes two cheese slices — the Classic's and the add-on's.
+check('cart: a cheesy Classic uses two slices',
+  stockUsageForCart([cartLine('m-classic'), cartLine('m-xcheese', 'm-classic')],
+    demoMenu, demoForStock.stockAssignments).get('s-cheese'), 2);
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);

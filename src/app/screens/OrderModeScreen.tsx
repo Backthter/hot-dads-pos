@@ -1,6 +1,6 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Banknote, Pencil, Plus, ShoppingBag, Smartphone, Trash2 } from 'lucide-react';
+import { Banknote, Minus, Pencil, Plus, ShoppingBag, Smartphone, Trash2 } from 'lucide-react';
 import { Navigation, NavSlotHost } from '../components/Navigation';
 import { Section } from '../components/Section';
 import { ParkedSidebar } from '../components/ParkedSidebar';
@@ -11,6 +11,8 @@ import {
   SectionTheme, Tooltip, alpha, capitalizeFirst, useReducedMotion,
 } from '../ui';
 import { withDisplayNumbers } from '../lib/sessions';
+import { addOnsFor, groupLines, lineKey } from '../lib/orders';
+import { isDealItem } from '../lib/menu';
 import type { MenuHandle, OrdersHandle } from '../state';
 import type { MenuItem, Order, StockItem } from '../types';
 
@@ -46,6 +48,8 @@ export function OrderModeScreen({
   onVoidOrder,
 }: OrderModeScreenProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  /** The cart line whose add-on chips are showing, by its menu item id. */
+  const [chipsFor, setChipsFor] = useState<string | null>(null);
   const [grillMinimized, setGrillMinimized] = useState(false);
   const boardScrollRef = useRef<HTMLDivElement | null>(null);
   const grillSectionRef = useRef<HTMLDivElement | null>(null);
@@ -82,8 +86,12 @@ export function OrderModeScreen({
 
   const grillIsFull = orders.state.grill.length >= grillCapacity;
   const sortedCategories = [...menu.state.categories].sort((a, b) => a.order - b.order);
+  // Add-ons are never on the grid (D7): they are chosen from the line they go
+  // on, so a cheese tapped from the grid could not say which burger it is for.
   const visibleMenuItems = menu.state.menuItems.filter(
-    item => item.showInOrderMode && item.category === menu.state.selectedCategory);
+    item => item.showInOrderMode && !item.addOn && item.category === menu.state.selectedCategory);
+  const isDeal = useCallback(
+    (m: MenuItem) => isDealItem(m, menu.state.categories), [menu.state.categories]);
 
   const { subtotal, discountAmount, taxAmount, total } = orders.state.cartTotals;
   const change = orders.state.change;
@@ -305,26 +313,48 @@ export function OrderModeScreen({
                 ) : (
                   <div className="space-y-[8px]">
                     <AnimatePresence initial={false} mode="popLayout">
-                      {orders.state.cart.map(item => (
+                      {groupLines(orders.state.cart).map(({ line: item, addOns }) => {
+                        const parentItem = menu.state.menuItems.find(m => m.id === item.menuItemId);
+                        const offered = !item.addOnTo && parentItem
+                          ? addOnsFor(parentItem, menu.state.menuItems, isDeal)
+                          : [];
+                        const chipsOpen = chipsFor === item.menuItemId && offered.length > 0;
+                        return (
                         <motion.div
-                          key={item.menuItemId}
+                          key={lineKey(item)}
                           layout
                           initial={{ opacity: 0, x: 14 }}
                           animate={{ opacity: 1, x: 0 }}
                           exit={{ opacity: 0, x: -14 }}
                           transition={GLIDE}
                           className="flex flex-col group"
+                          data-cart-line={lineKey(item)}
                         >
-                          <div className="flex items-center justify-between">
+                          <div
+                            className="flex items-center justify-between"
+                            // Tapping the line opens its add-ons. Not on a deal,
+                            // an add-on, or an item nothing is offered on (D7).
+                            onClick={offered.length > 0
+                              ? () => setChipsFor(curr => (curr === item.menuItemId ? null : item.menuItemId))
+                              : undefined}
+                            style={{ cursor: offered.length > 0 ? 'pointer' : 'default' }}
+                          >
                             <span className="text-[var(--app-order-text)] text-[17px] font-medium">
+                              {item.addOnTo && <span className="text-[var(--app-text-muted)]">+ </span>}
                               {item.name} <span className="text-[var(--app-text-muted)]">×{item.quantity}</span>
+                              {item.addOnTo && (
+                                <span className="text-[var(--app-text-muted)] text-[12px]"> · its burger was taken off</span>
+                              )}
                             </span>
                             <div className="flex items-center gap-[8px]">
                               <span className="text-[var(--app-text-secondary)] text-[17px] font-medium tabular-nums">
                                 Rs {(item.price * item.quantity).toFixed(0)}
                               </span>
                               <button
-                                onClick={() => orders.actions.removeFromCart(item.menuItemId)}
+                                onClick={event => {
+                                  event.stopPropagation();
+                                  orders.actions.removeFromCart(item.menuItemId, item.addOnTo);
+                                }}
                                 aria-label={`Remove ${item.name}`}
                                 className="p-[5px] rounded-[7px] text-[var(--app-text-muted)] opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[#fff1f0] hover:text-[#F9624E] transition-all"
                               >
@@ -341,8 +371,63 @@ export function OrderModeScreen({
                               ))}
                             </div>
                           )}
+                          {/* Its add-ons, each its own line with its own − and +. */}
+                          {addOns.map(addOn => (
+                            <div
+                              key={lineKey(addOn)}
+                              className="flex items-center justify-between pl-[14px] mt-[3px]"
+                              data-cart-add-on={lineKey(addOn)}
+                            >
+                              <span className="text-[var(--app-text-secondary)] text-[15px]">
+                                +{addOn.quantity} {addOn.name}
+                              </span>
+                              <span className="flex items-center gap-[6px]">
+                                <span className="text-[var(--app-text-secondary)] text-[15px] tabular-nums">
+                                  Rs {(addOn.price * addOn.quantity).toFixed(0)}
+                                </span>
+                                <StepButton
+                                  label={`One fewer ${addOn.name}`}
+                                  onPress={() => orders.actions.removeAddOn(item.menuItemId, addOn.menuItemId)}
+                                  icon={<Minus size={15} />}
+                                />
+                                <StepButton
+                                  label={`One more ${addOn.name}`}
+                                  onPress={() => {
+                                    const offeredItem = menu.state.menuItems.find(m => m.id === addOn.menuItemId);
+                                    if (offeredItem) orders.actions.addAddOn(item.menuItemId, offeredItem);
+                                  }}
+                                  icon={<Plus size={15} />}
+                                />
+                              </span>
+                            </div>
+                          ))}
+                          {chipsOpen && (
+                            <div className="flex flex-wrap gap-[6px] pl-[14px] mt-[6px]" data-add-on-chips={item.menuItemId}>
+                              {offered.map(addOn => (
+                                <button
+                                  key={addOn.id}
+                                  type="button"
+                                  onClick={event => {
+                                    event.stopPropagation();
+                                    orders.actions.addAddOn(item.menuItemId, addOn);
+                                  }}
+                                  data-add-on-chip={addOn.name}
+                                  // 44 px: the till is a touchscreen.
+                                  className="min-h-[44px] px-[14px] rounded-[10px] border text-[14px] font-semibold"
+                                  style={{
+                                    borderColor: ORDER_ACCENT,
+                                    color: ORDER_ACCENT,
+                                    background: alpha(ORDER_ACCENT, 0.08),
+                                  }}
+                                >
+                                  + {addOn.name} Rs {addOn.price.toFixed(0)}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </motion.div>
-                      ))}
+                        );
+                      })}
                     </AnimatePresence>
                   </div>
                 )}
@@ -450,7 +535,7 @@ export function OrderModeScreen({
             const prompt = orders.state.soldOutPrompt;
             if (prompt) {
               onLogOversell(prompt.menuItem, prompt.estimate.bottleneck?.stockItem.id);
-              orders.actions.addToCartUnchecked(prompt.menuItem);
+              orders.actions.addToCartUnchecked(prompt.menuItem, prompt.addOnTo);
             }
             orders.actions.setSoldOutPrompt(null);
           }}
@@ -550,6 +635,23 @@ function PayButton({
         {icon}
         <span className="font-['Segoe_UI',sans-serif] text-[16px] font-bold">{label}</span>
       </motion.button>
+  );
+}
+
+/** A − or + beside an add-on line. 32 px square: small enough to sit in the line. */
+function StepButton({ label, icon, onPress }: { label: string; icon: React.ReactNode; onPress: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={event => {
+        event.stopPropagation();
+        onPress();
+      }}
+      className="w-[32px] h-[32px] rounded-[8px] border border-[var(--app-order-border)] flex items-center justify-center text-[var(--app-text-secondary)]"
+    >
+      {icon}
+    </button>
   );
 }
 
