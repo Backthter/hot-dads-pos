@@ -429,21 +429,6 @@ expected result, not a finding. Phase 6 decides whether the export marks them.
 
 ---
 
-## Use up and the item sheet's correction can take an item below zero
-
-**Found:** 1G-ii (present in the old editor's *Subtract* since before Phase 0)
-· **Take it:** Phase 2, with the quantity field
-**Where:** `UseUpPanel` in `src/app/inventory/ItemSheet.tsx` → `adjustStock`
-in `src/app/state/useStock.ts`. Neither caps the amount at what is on hand.
-
-**What happens if it is not fixed:** writing off 12 buns when the app thinks
-there are 10 leaves the shelf at −2, which reads as a miscount rather than as a
-typo. It is moved here unchanged — 1G moves actions and does not alter them.
-Phase 2's one quantity field is the natural place to refuse it, with a hint
-pointing at Count.
-
----
-
 ## Two reorder buttons, counting different things
 
 **Found:** 1G-ii · **Take it:** Phase 5, with the navbar rebuild
@@ -458,16 +443,45 @@ Phase 5.
 
 ---
 
-## `setPacket` has no caller
+## An item that genuinely needs no stock carries a `!` for ever
 
-**Found:** 1G-ii · **Take it:** Phase 2, or delete it there
-**Where:** `setPacket` in `src/app/state/useStock.ts`. Its one caller was the
-Packets screen, deleted in 1G; packets are now saved with the item through
-`saveStockItem` in the item sheet's Edit (ADR-034).
+**Found:** Phase 2 · **Take it:** when the owner meets one
+**Where:** `itemsWithoutRecipe` in `src/app/lib/inventory.ts`; the badge is
+`src/app/components/NoRecipeBadge.tsx`, shown in Settings and on Order Mode tiles.
 
-**What happens if it is not fixed:** nothing breaks; it is a handler with an
-undo entry that nothing can reach. Phase 2 edits packet entry in units and can
-use it or delete it.
+**What happens if it is not fixed:** a menu item that uses nothing from the
+shelf on purpose — a service charge, a donation, a tap-water cup — is badged
+`!` on the till and counted on the home tile for ever, and a badge that is
+always there stops being read. There is no way to say *this needs no recipe*.
+Left because the demo's only such item, Water, is meant to be flagged, and the
+fix (a per-item *no recipe needed* flag, which is schema) is more than the
+stall has asked for.
+
+---
+
+## A recipe row typed in portions reads back in grams
+
+**Found:** Phase 2 · **Take it:** if the owner asks
+**Where:** `AssignDetail` in `src/app/inventory/AssignScreen.tsx`.
+
+**What happens if it is not fixed:** a row typed as *1 patty* is saved as
+130 g (ADR-038) and shows as `130` when the recipe is reopened; the *or patties*
+under the unit says it can be typed that way, but the row does not say how many
+patties 130 g is. Showing it would be display only — `formatWithPortion` beside
+the field — and was left to keep the row narrow.
+
+---
+
+## The prep sheet does not show portions
+
+**Found:** Phase 2 (named in 1E's handoff) · **Take it:** Phase 6, if the
+export carries the prep list, or when asked
+**Where:** `PrepSheet.tsx` shows ingredient amounts through
+`formatQuantityLabel`.
+
+**What happens if it is not fixed:** a prep list for mince says *6.0 kg* where
+*about 46 patties* would be what the kitchen counts. Nothing is wrong; it is the
+lens not yet applied there. No demo recipe uses mince, so nothing shows it.
 
 ---
 
@@ -566,3 +580,5 @@ Kept so that a later reading knows the register got shorter on purpose.
 | Finance computed its per-session figures twice | 1C-iii-a | 1C-iv, Task 6 — *Sessions in scope* deleted; its one distinctive figure is the table's *Revenue / hour* column |
 | An event row's *Passed B/E at* named a ticket without its session | 1C-iii-b (handoff, never filed) | 1C-iv, Task 6 — `crossingLabel` prefixes the session's day on an event row; the crossing carries `sessionId` |
 | History · Stock was an empty state | 1C-i | 1C-iv, Task 5 |
+| Use up and the item sheet's correction could take an item below zero | 1G-ii | Phase 2 — `takeOffRefusal` in `ItemSheet.tsx` refuses more than is on the shelf and points at Count; five checks |
+| `setPacket` had no caller | 1G-ii | Phase 2 — deleted from `useStock.ts`; packets are saved with the item through `saveStockItem` |
