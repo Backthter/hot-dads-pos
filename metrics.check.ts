@@ -7,8 +7,8 @@
  */
 import {
   BREAK_EVEN_BLOCKED, attachmentPairs, breakEven, breakEvenByItem, breakEvenCrossing, costSummary,
-  accumulate, deadStock, financeRows, isReceipt, moneyLedger, perUnitChargeOf,
-  foodCost, inventoryTurnover, itemMargins, itemPerformance, ledgerLevelsAt, queueBands,
+  accumulate, businessRows, deadStock, financeRows, isReceipt, moneyLedger, perUnitChargeOf,
+  foodCost, inventoryRows, inventoryTurnover, itemMargins, itemPerformance, ledgerLevelsAt, queueBands,
   receiptValue, resolveCosts, resolveEntryAmount, resolveRange, salesMix, shrinkageValue,
   stockPurchasesValue, stockoutStats, totalsFor, voidStats,
 } from './src/app/analytics/metrics';
@@ -26,10 +26,13 @@ import {
 } from './src/db/tradingEventRows';
 import { renderCell, visibleColumns } from './src/app/analytics/DataTable';
 import {
-  applyFilter, describeGroup, fieldsFor, moneyFields,
+  applyFilter, describeGroup, fieldsFor, moneyFields, stockFields,
   type Condition, type Group, type Operator,
 } from './src/app/analytics/filters';
 import { chargeDetail, kindLabel } from './src/app/analytics/MoneyLedger';
+import { crossingLabel, sessionDay } from './src/app/analytics/tabs/FinanceTable';
+import { presetGroup, undoPartner, visibleStockRows } from './src/app/analytics/StockHistory';
+import { buildDemoSnapshot } from './demo/data';
 import type { DataColumn } from './src/app/analytics/DataTable';
 import { resolveScope, type Scope } from './src/app/analytics/scope';
 import {
@@ -38,7 +41,9 @@ import {
 import {
   categoryIndex, matchesSearch, parseSearch, searchHaystack, sessionIndex,
 } from './src/app/analytics/search';
-import type { CostScope, CostSummary, SalesMixEntry } from './src/app/analytics/metrics';
+import type {
+  CostScope, CostSummary, ItemMargin, ItemPerformance, PopularityTrend, SalesMixEntry,
+} from './src/app/analytics/metrics';
 import type {
   Category, CostBasis, CostEntry, InventorySnapshot, MenuItem, MenuItemStockAssignment, Order,
   OversellEvent, StockItem, StockMovement, TradingEvent, TradingSession,
@@ -603,7 +608,6 @@ const finRows = financeRows({
   costs: finCosts,
   menuItems: [burger, drink],
   mix: null,
-  now: T + 100 * HOUR,
 });
 
 check('a row per session, and one for the market', finRows.map(r => r.id), ['sat', 'sun', 'mkt']);
@@ -655,7 +659,6 @@ const uncostedRows = financeRows({
   costs: [cost({ id: 'f-sat', amount: 400, basis: 'per-session', sessionId: 'sat' })],
   menuItems: [burger],
   mix: null,
-  now: T + 100 * HOUR,
 });
 check('no costed sale, no profit figure', uncostedRows[0].netProfit, null);
 check('and no margin either', uncostedRows[0].netMarginPct, null);
@@ -670,7 +673,6 @@ const looseRows = financeRows({
   menuItems: [burger],
   mix: null,
   includeUnassigned: true,
-  now: T + 100 * HOUR,
 });
 check('orders in no session get their own row', looseRows.map(r => r.id), ['sat', 'unassigned']);
 check('and are not swept into the session', looseRows[0].totals.orders, 3);
@@ -680,7 +682,7 @@ check('the loose row carries its own takings', looseRows[1].totals.netRevenue, 5
 check('and are absent when not asked for',
   financeRows({
     sessions: [satSession], orders: [...finOrders.slice(0, 3), crossTicket(9, { id: 'loose', sessionId: undefined })],
-    costs: finCosts, menuItems: [burger], mix: null, now: T + 100 * HOUR,
+    costs: finCosts, menuItems: [burger], mix: null,
   }).length, 1);
 
 /* ---------------------------------------- what a table shows, and hides */
@@ -1877,7 +1879,6 @@ check('and marks it as the market’s, not the day’s',
 const ledFinance = financeRows({
   sessions: [ledSession], event: { id: 'mkt', name: 'Winter Market', sessions: [ledSession] },
   orders: ledOrders, costs: ledCosts, menuItems: [burger, drink], mix: null,
-  now: T + 100 * HOUR,
 });
 check('while Finance holds it out of the day’s costs',
   ledFinance[0].operatingCosts, 1200);
@@ -2075,6 +2076,250 @@ check('a session says sales', kindLabel(moneyRows.rows[5]), 'Sales');
 check('a rate says what it was taken from',
   chargeDetail(moneyRows.rows[3]), '18% of Rs 1,000 taken');
 check('a flat fee explains nothing', chargeDetail(moneyRows.rows[1]), null);
+
+/* ===================================================== Phase 1C-iv · things */
+
+/* --------------------------------------------------- the inventory table */
+// One patty line worked through by hand. Levels in brackets are `resulting`.
+//
+//   T+1h      added   +50  [50]   a real delivery
+//   T+2h      added   +30  [80]   undone — reversed
+//   T+2h+1m   reversal −30 [50]   reversed, points at the delivery
+//   T+3h      sold     −5  [45]
+//   T+4h      sold     −5  [40]
+//   T+5h      sold    −10  [30]
+//   T+5h+10m  returned +2  [32]   a void put two back
+//   T+6h      waste    −3  [29]
+//   T+7h      stocktake −4 [25]   counted 25 against 29
+//   T+8h      stocktake +1 [26]   undone — reversed
+//   T+8h+1m   reversal −1  [25]   reversed
+//
+// used   = 5 + 5 + 10 − 2 = 18    (the returned two were never eaten)
+// bought = 50                     (not 80: the undone delivery was never bought)
+// waste  = 3
+// count variance = −4             (not −3: the undone count found nothing)
+// on hand at T+50h = 25, value 25 × 100 = 2,500
+//
+// consumptionRate reads sold and waste only: 5 + 5 + 10 + 3 = 23 units over
+// the distinct hours {3, 4, 5, 6} = 4, so 5.75 an hour, from 4 samples —
+// reliable (≥ 3 hours, ≥ 2 samples). Hours left = 25 ÷ 5.75 = 4.3478.
+const sl = (
+  id: string, at: number, reason: StockMovement['reason'], delta: number, resulting: number,
+  over: Partial<StockMovement> = {},
+): StockMovement => ({ id, stockItemId: 'pat', delta, resulting, reason, timestamp: at, ...over });
+const invLedger: StockMovement[] = [
+  sl('i1', T + HOUR, 'added', 50, 50),
+  sl('i2', T + 2 * HOUR, 'added', 30, 80, { reversed: true }),
+  sl('i3', T + 2 * HOUR + 60_000, 'reversal', -30, 50, { reversed: true, referenceType: 'movement', referenceId: 'i2' }),
+  sl('i4', T + 3 * HOUR, 'sold', -5, 45),
+  sl('i5', T + 4 * HOUR, 'sold', -5, 40),
+  sl('i6', T + 5 * HOUR, 'sold', -10, 30),
+  sl('i7', T + 5 * HOUR + 600_000, 'returned', 2, 32),
+  sl('i8', T + 6 * HOUR, 'waste', -3, 29),
+  sl('i9', T + 7 * HOUR, 'stocktake', -4, 25),
+  sl('i10', T + 8 * HOUR, 'stocktake', 1, 26, { reversed: true }),
+  sl('i11', T + 8 * HOUR + 60_000, 'reversal', -1, 25, { reversed: true, referenceType: 'movement', referenceId: 'i10' }),
+  // Cheese: ten in, ten sold in a single hour. Out, and one sample is no rate.
+  sl('c1', T + HOUR, 'added', 10, 10, { stockItemId: 'chz' }),
+  sl('c2', T + 3 * HOUR, 'sold', -10, 0, { stockItemId: 'chz' }),
+];
+const invShelf: StockItem[] = [
+  // `quantity` deliberately disagrees with the ledger: the level is read at
+  // `asOf`, not off the item.
+  { id: 'pat', name: 'Patty', quantity: 99, unit: 'pcs', lowStockThreshold: 10, costPerUnit: 100 },
+  { id: 'chz', name: 'Cheese', quantity: 0, unit: 'pcs', lowStockThreshold: 5, costPerUnit: 20 },
+  // No ledger and no cost: on hand is the item's own quantity, value unknown.
+  { id: 'nap', name: 'Napkins', quantity: 40, unit: 'pcs', lowStockThreshold: 0, costPerUnit: 0 },
+];
+const served = (id: string, hours: number, endAt: number): TradingSession => ({
+  id, name: id, status: 'ended', startedAt: endAt - hours * HOUR, endedAt: endAt,
+  ticketCounter: 0, pausedMs: 0,
+});
+const invRange = { start: T, end: T + 100 * HOUR, label: 'r' };
+const invAsOf = T + 50 * HOUR;
+const twoPast = [served('a', 2, T + 10 * HOUR), served('b', 4, T + 20 * HOUR)];
+// A third session that ends *after* asOf is not a past session yet.
+const later = served('late', 5, T + 60 * HOUR);
+const threePast = [...twoPast, served('c', 5, T + 30 * HOUR)];
+const invRowsAt = (sessions: TradingSession[], asOf = invAsOf, shelf = invShelf) =>
+  inventoryRows({ stockItems: shelf, movements: invLedger, sessions, range: invRange, asOf });
+const inv2 = invRowsAt([...twoPast, later]);
+const patty2 = inv2.find(r => r.item.id === 'pat')!;
+check('inventory: used is net of what came back', patty2.used, 18);
+check('inventory: an undone delivery was not bought', patty2.bought, 50);
+check('  the wrong answer would be 80', patty2.bought === 80, false);
+check('inventory: waste', patty2.waste, 3);
+check('inventory: an undone count is not variance', patty2.countVariance, -4);
+check('  the wrong answer would be −3', patty2.countVariance === -3, false);
+check('inventory: on hand is the level at asOf', patty2.onHand, 25);
+check('inventory: value at cost', patty2.value, 2500);
+// Two past sessions (the late one has not ended by asOf): no usual service yet.
+check('inventory: 2 past sessions give hours', patty2.cover?.kind, 'hours');
+check('  25 ÷ 5.75 trading hours', patty2.cover?.value ?? null, 4.3478);
+// Three past: 2h, 4h, 5h, median 4. 4.3478 ÷ 4 = 1.0870 services.
+const patty3 = invRowsAt(threePast).find(r => r.item.id === 'pat')!;
+check('inventory: 3 past sessions give services', patty3.cover?.kind, 'services');
+check('  4.3478 hours ÷ a median service of 4', patty3.cover?.value ?? null, 1.087);
+// The wrong answer is days: 4.3478 ÷ 24 = 0.18. No branch returns a calendar.
+check('inventory: cover is never in days',
+  [...inv2, ...invRowsAt(threePast)].every(r => r.cover === null
+    || ((r.cover.kind === 'hours' || r.cover.kind === 'services')
+      && !near(r.cover.value, 4.3478 / 24, 0.001))),
+  true);
+const cheese2 = inv2.find(r => r.item.id === 'chz')!;
+check('inventory: one sale is not a rate', cheese2.cover, null);
+check('inventory: nothing left is out', cheese2.status, 'out');
+check('inventory: nothing counted is unknown, not 0', cheese2.countVariance, null);
+const napkins2 = inv2.find(r => r.item.id === 'nap')!;
+check('inventory: an uncosted item has no value', napkins2.value, null);
+check('  never Rs 0', napkins2.value === 0, false);
+check('inventory: no ledger reads the shelf', napkins2.onHand, 40);
+check('inventory: above its threshold is ok', patty2.status, 'ok');
+// Threshold 30 against 25 on hand.
+check('inventory: at or under the threshold is low',
+  invRowsAt(twoPast, invAsOf, [{ ...invShelf[0], lowStockThreshold: 30 }])[0].status, 'low');
+// Half past five, after the return and before the waste: [32], not today's 25.
+check('inventory: an earlier asOf reads an earlier level',
+  invRowsAt(twoPast, T + 5 * HOUR + 30 * 60_000)[0].onHand, 32);
+
+/* ---------------------------------------------------- the business table */
+// Three items, one of them uncosted.
+//   A  Food    10 sold  Rs 1,000 revenue, Rs 400 cost  → profit 600
+//   B  Food     5 sold  Rs   500 revenue, Rs 100 cost  → profit 400
+//   C  Drinks   3 sold  Rs   300 revenue, no cost on file
+// Costed profit is 600 + 400 = 1,000, so A's share is 0.6 and B's 0.4. C's is
+// unknown and stays out of the denominator.
+const perf = (
+  id: string, category: string, units: number, netRevenue: number, cogs: number,
+  costed: boolean, oversold = 0,
+): ItemPerformance => ({
+  menuItemId: id, name: id.toUpperCase(), category, units, netRevenue, cogs,
+  grossProfit: costed ? netRevenue - cogs : 0, marginPct: null, orders: units, costed, oversold,
+});
+const todaySide = (price: number, unitCost: number) => ({
+  price, unitCost, grossPerUnit: price - unitCost,
+  marginPct: ((price - unitCost) / price) * 100, contributionPerUnit: price - unitCost,
+});
+const bizItems = [
+  perf('a', 'Food', 10, 1000, 400, true),
+  perf('b', 'Food', 5, 500, 100, true, 2),
+  perf('c', 'Drinks', 3, 300, 0, false),
+];
+const bizMargins = [
+  { menuItemId: 'a', name: 'A', today: todaySide(100, 30), missing: [], realised: todaySide(100, 40), sold: 10, divergencePct: null, diverged: false },
+  { menuItemId: 'b', name: 'B', today: todaySide(100, 20), missing: [], realised: todaySide(100, 20), sold: 5, divergencePct: null, diverged: false },
+  { menuItemId: 'c', name: 'C', today: null, missing: ['Ice'], realised: null, sold: 3, divergencePct: null, diverged: false },
+] as ItemMargin[];
+const bizTrend = [{
+  menuItemId: 'a', name: 'A', latestUnits: 5, previousUnits: 4, changePct: 25, rankDelta: 0,
+  points: [{ bucketId: '1', label: '1', units: 4, rank: 1 }, { bucketId: '2', label: '2', units: 5, rank: 1 }],
+}] as PopularityTrend[];
+// C ran out once, long before this period. A never has.
+const bizOversells = [{ id: 'ov', menuItemId: 'c', menuItemName: 'C', quantity: 1, timestamp: T - 100 * HOUR }];
+const biz = businessRows({ items: bizItems, margins: bizMargins, trend: bizTrend, oversells: bizOversells });
+const bizRow = (id: string) => biz.items.find(r => r.id === id)!;
+check('business: share of profit, costed', bizRow('a').shareOfProfit, 0.6);
+check('business: the other costed share', bizRow('b').shareOfProfit, 0.4);
+check('business: an uncosted item has no share', bizRow('c').shareOfProfit, null);
+// The wrong answer: C's cost read as 0 makes its Rs 300 all profit, the whole
+// becomes 1,300 and A drops to 600 ÷ 1,300 = 0.4615.
+check('  not dragged down by the uncosted one', near(bizRow('a').shareOfProfit, 600 / 1300), false);
+check('business: uncosted cost is unknown', bizRow('c').cost, null);
+check('business: margin today from the recipe', bizRow('a').marginToday, 70);
+check('business: realised from what sold', bizRow('a').realisedMargin, 60);
+check('business: trend is the change in units', bizRow('a').trend, 25);
+check('business: no trend without two sessions', bizRow('b').trend, null);
+check('business: never ran out is unknown', bizRow('a').ranOut, null);
+check('business: ran out in the period', bizRow('b').ranOut, 2);
+check('business: ran out before, not now', bizRow('c').ranOut, 0);
+const food = biz.categories.find(r => r.name === 'Food')!;
+const drinks = biz.categories.find(r => r.name === 'Drinks')!;
+check('business: a category sums its items', [food.sold, food.revenue, food.cost], [15, 1500, 500]);
+// Profit 600 + 400 = 1,000 over revenue 1,500 = 66.67%.
+check('  realised margin over the category', food.realisedMargin, 66.67);
+// Today, weighted by what sold: (70 × 10 + 80 × 5) ÷ (100 × 10 + 100 × 5) = 73.33%.
+check('  margin today, weighted by units', food.marginToday, 73.33);
+check('  its share is the sum of its items', food.shareOfProfit, 1);
+check('business: a partly uncosted category is unknown',
+  [drinks.cost, drinks.shareOfProfit, drinks.realisedMargin], [null, null, null]);
+
+/* --------------------------------------------------------- history · stock */
+// The same thirteen lines as the inventory table above. Four carry `reversed`:
+// the undone delivery i2 and its reversal i3, the undone count i10 and i11.
+const stockList = stockFields(invShelf);
+check('stock history: undone lines hidden by default',
+  visibleStockRows(invLedger, false).map(r => r.id),
+  ['i1', 'i4', 'i5', 'i6', 'i7', 'i8', 'i9', 'c1', 'c2']);
+check('  and every line with Show undone', visibleStockRows(invLedger, true).length, 13);
+// Adjacency on the id: the reversal points back, the original is pointed at.
+check('stock history: a reversal shows what it undid',
+  undoPartner(invLedger[2], invLedger)?.id, 'i2');
+check('  and the original shows what undid it', undoPartner(invLedger[1], invLedger)?.id, 'i3');
+check('  an ordinary line is half of nothing', undoPartner(invLedger[3], invLedger), null);
+// Tapping Patty's Used opens sold + returned: i4, i5, i6 and the return i7.
+// 5 + 5 + 10 − 2 = 18, the same figure the table showed.
+const usedOpens = applyFilter(
+  visibleStockRows(invLedger, false),
+  presetGroup({ stockItemId: 'pat', reasons: ['sold', 'returned'] }, invShelf),
+  stockList);
+check('stock history: Used opens the lines behind it', usedOpens.map(r => r.id), ['i4', 'i5', 'i6', 'i7']);
+check('  and they add up to the cell', -usedOpens.reduce((s, r) => s + r.delta, 0), 18);
+// Only a receipt has a cost; a sale is null, never 0. i1 is 50 at Rs 100.
+const costField = stockList.find(f => f.id === 'cost')!;
+check('stock history: a delivery is costed', costField.value(invLedger[0]), 5000);
+check('  a sale has no cost, not Rs 0', costField.value(invLedger[3]), null);
+check('History · Stock hides its money', hides('history', 'stock').moneyHidden, true);
+
+// The demo shelf: its one undone delivery is out of sight until asked for.
+const demoForStock = buildDemoSnapshot({ now: new Date(2026, 11, 9, 15).getTime() });
+const demoReversed = demoForStock.stockMovements.filter(m => m.reversed).length;
+check('demo: the reversed pair exists', demoReversed, 2);
+check('  and is hidden from History · Stock by default',
+  visibleStockRows(demoForStock.stockMovements, false).some(m => m.reversed), false);
+
+/* ------------------------------------------------- finance, after 1C-iv */
+// D8: the market crosses at ticket 5, which was rung up on Sunday. Every
+// session's tickets start at 1, so "#…" alone names a ticket on each day; the
+// event row has to say which day. The session row is its own day already.
+const startOfFin = (id: string) => [satSession, sunSession].find(s => s.id === id)?.startedAt;
+check('the market crossing names its session',
+  crossingLabel(market, startOfFin).startsWith(`${sessionDay(sunSession.startedAt)} · #`), true);
+check('  the wrong answer starts at the ticket', crossingLabel(market, startOfFin).startsWith('#'), false);
+check('a session row needs no day', crossingLabel(sat, startOfFin).startsWith('#'), true);
+check('the crossing carries its session', market.crossing.order?.sessionId, 'sun');
+
+// D7: `financeRows` no longer takes `now`. The demo dataset's rows were
+// fingerprinted before the parameter was removed — every grouped event, then a
+// date scope with the unassigned row — and must come out identical: 20 rows,
+// 22,379 characters of JSON, djb2 2462378797. The demo is anchored to local
+// midnight, so this fingerprint is only stable in the zone it was taken in
+// (UTC+5); elsewhere it reports the mismatch and the row count still holds.
+{
+  const NOW = new Date(2026, 11, 9, 15, 0, 0).getTime();
+  const d = buildDemoSnapshot({ now: NOW });
+  const all = { start: 0, end: Number.MAX_SAFE_INTEGER, label: 'All' };
+  const demoMix = salesMix(itemPerformance(d.orders, d.menuItems, all), d.menuItems, d.categories);
+  const grouped = eventGroups(d.tradingEvents, d.tradingSessions).filter(g => g.grouped);
+  const rows = grouped
+    .flatMap(g => financeRows({
+      sessions: g.sessions, event: { id: g.id, name: g.name, sessions: g.sessions },
+      orders: d.orders, costs: d.costEntries, menuItems: d.menuItems, mix: demoMix,
+    }))
+    .concat(financeRows({
+      sessions: d.tradingSessions, orders: d.orders, costs: d.costEntries,
+      menuItems: d.menuItems, mix: demoMix, includeUnassigned: true,
+    }))
+    // The crossing gained `sessionId` in the same phase (D8). It is new
+    // information, not a changed figure, so it is taken out before comparing.
+    .map(r => (r.crossing.order
+      ? { ...r, crossing: { ...r.crossing, order: (({ sessionId, ...rest }) => rest)(r.crossing.order) } }
+      : r));
+  const json = JSON.stringify(rows);
+  let hash = 5381;
+  for (let i = 0; i < json.length; i += 1) hash = ((hash * 33) ^ json.charCodeAt(i)) >>> 0;
+  check('demo finance rows: count unchanged by D7', rows.length, 20);
+  check('  identical to before D7', [json.length, hash], [22379, 2462378797]);
+}
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);

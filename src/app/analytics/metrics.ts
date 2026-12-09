@@ -1,4 +1,6 @@
-import { effectiveMovements, resolveDealComponent, unitCostFor } from '../lib/inventory';
+import {
+  consumptionRate, effectiveMovements, isLowStock, resolveDealComponent, unitCostFor,
+} from '../lib/inventory';
 import {
   costsForEvent, ordersForSession, ordersForSessions, sessionTradingHours,
 } from '../lib/sessions';
@@ -868,6 +870,138 @@ export function shrinkageValue(
   return { waste, variance };
 }
 
+/* ------------------------------------------------------- the inventory table */
+
+/**
+ * How long what is on the shelf will last, in the unit this business trades in.
+ *
+ * `services` is the figure the table wants: trading hours left divided by how
+ * long a service usually runs. `hours` is the honest fallback while there are
+ * too few past sessions for "a usual service" to mean anything. There is no
+ * `days` kind on purpose (ADR-027) — see `inventoryRows`.
+ */
+export type Cover = { kind: 'services' | 'hours'; value: number } | null;
+
+export interface InventoryRow {
+  item: StockItem;
+  /** The level at `asOf`, in base units. */
+  onHand: number;
+  /** `onHand` at today's cost per unit. Null when the item has no cost (invariant 2). */
+  value: number | null;
+  /** Base units that left through sales in the range, net of what voids and edits put back. */
+  used: number;
+  /** Base units received in the range. */
+  bought: number;
+  /** Base units thrown away or emptied at the end of a market in the range. */
+  waste: number;
+  /** Sum of the counts' deltas in the range. Null when nothing was counted (ADR-028). */
+  countVariance: number | null;
+  cover: Cover;
+  /** The item's own low-stock threshold, as set on the shelf. */
+  reorderAt: number;
+  status: 'out' | 'low' | 'ok';
+}
+
+/** Fewer past sessions than this and "a usual service" is not a length yet. */
+const MIN_SESSIONS_FOR_SERVICES = 3;
+
+/**
+ * One row per stock item: what is there, what it did in the range, and how long
+ * it will last.
+ *
+ * **`asOf` is passed, not read.** The caller computes `min(range.end, now)` once
+ * per scope, so a scope that ended last week asks the ledger about last week
+ * and a live scope asks about now — and the memo wall does not rebuild the
+ * table on every clock tick to get the same answer (ADR-009).
+ *
+ * **Cover is in services, not days** (ADR-027). This business trades event days
+ * with dead fortnights between them, and `consumptionRate` already measures use
+ * per *trading* hour for that reason. Dividing the hours that leaves by a
+ * calendar day would answer a question nobody asks; dividing it by the median
+ * length of a past service answers "how many more markets will this see me
+ * through". The median rather than the mean, because one eleven-hour festival
+ * would otherwise make every ordinary Saturday look short. With fewer than
+ * three past sessions there is no usual service to divide by, so the figure is
+ * given in trading hours and says so. Unreliable consumption is `null` — a
+ * projection taken from two sales is a guess wearing a number.
+ *
+ * **Economics read effective rows; the level reads every row** (convention 6).
+ * `used`, `bought`, `waste` and `countVariance` skip anything marked
+ * `reversed`, so an undone delivery was never bought and an undone count found
+ * nothing. `onHand` comes from `ledgerLevelsAt`, which must not filter.
+ */
+export function inventoryRows(input: {
+  stockItems: StockItem[];
+  movements: StockMovement[];
+  /** Every session. Only those that ended at or before `asOf` set the usual length. */
+  sessions: TradingSession[];
+  range: DateRange;
+  asOf: number;
+}): InventoryRow[] {
+  const { stockItems, movements, sessions, range, asOf } = input;
+  const levels = ledgerLevelsAt(movements, asOf);
+
+  const pastHours = sessions
+    .filter(s => s.endedAt !== undefined && s.endedAt <= asOf)
+    .map(s => sessionTradingHours(s, asOf))
+    .filter(h => h > 0);
+  // The same `median` the queue figures use: the middle service, not the mean.
+  const usualService = pastHours.length >= MIN_SESSIONS_FOR_SERVICES ? median(pastHours) : null;
+
+  const effective = effectiveMovements(movements)
+    .filter(m => m.timestamp >= range.start && m.timestamp < range.end);
+
+  return stockItems.map(item => {
+    const own = effective.filter(m => m.stockItemId === item.id);
+    // An item with no ledger at all is only on the shelf as `quantity` says.
+    const onHand = levels.get(item.id) ?? item.quantity;
+
+    // A void or an edit puts stock back as `returned`, so the net of the two is
+    // what customers actually took away.
+    const used = -own
+      .filter(m => m.reason === 'sold' || m.reason === 'returned')
+      .reduce((sum, m) => sum + m.delta, 0);
+    const bought = own.filter(isReceipt).reduce((sum, m) => sum + m.delta, 0);
+    const waste = -own
+      .filter(m => (m.reason === 'waste' || m.reason === 'drained') && m.delta < 0)
+      .reduce((sum, m) => sum + m.delta, 0);
+    // Each count already wrote *counted − expected* as its delta, so the sum of
+    // them is the variance and nothing more elaborate is needed (ADR-028).
+    const counts = own.filter(m => m.reason === 'stocktake');
+    const countVariance = counts.length === 0
+      ? null
+      : counts.reduce((sum, m) => sum + m.delta, 0);
+
+    const rate = consumptionRate(movements, item.id, undefined, asOf);
+    let cover: Cover = null;
+    if (rate.reliable && rate.perHour > 0) {
+      const hoursLeft = Math.max(0, onHand) / rate.perHour;
+      cover = usualService !== null && usualService > 0
+        ? { kind: 'services', value: hoursLeft / usualService }
+        : { kind: 'hours', value: hoursLeft };
+    }
+
+    const status: InventoryRow['status'] = onHand <= 0
+      ? 'out'
+      : isLowStock({ ...item, quantity: onHand }) ? 'low' : 'ok';
+
+    return {
+      item,
+      onHand,
+      // Uncosted is unknown, not worthless — `inventoryValue` still counts it
+      // as zero for its total, and says how many it did that to.
+      value: item.costPerUnit > 0 ? Math.max(0, onHand) * item.costPerUnit : null,
+      used,
+      bought,
+      waste,
+      countVariance,
+      cover,
+      reorderAt: item.lowStockThreshold,
+      status,
+    };
+  });
+}
+
 /* ------------------------------------------------------------- sessions */
 
 export interface SessionPerformance {
@@ -1530,6 +1664,12 @@ export interface BreakEvenCrossing {
     number: string;
     /** The kitchen's number within its session, when it has one. */
     sessionTicket?: number;
+    /**
+     * The session the ticket belongs to. An event row's crossing is a ticket in
+     * one of several sessions, and `#27` alone does not say which day paid for
+     * the market (1C-iv).
+     */
+    sessionId?: string;
     at: number;
   } | null;
   /** Contribution banked by the end of that ticket. Null when not crossed. */
@@ -1650,6 +1790,7 @@ export function breakEvenCrossing(
         id: order.id,
         number: order.orderNumber,
         ...(order.sessionTicket !== undefined ? { sessionTicket: order.sessionTicket } : {}),
+        ...(order.sessionId !== undefined ? { sessionId: order.sessionId } : {}),
         at: order.timestamp,
       };
       contributionAt = running;
@@ -1749,9 +1890,8 @@ export function financeRows(input: {
   mix: SalesMixEntry[] | null;
   /** True on a date scope, where orders outside any session get their own row. */
   includeUnassigned?: boolean;
-  now: number;
 }): FinanceRow[] {
-  const { sessions, event, orders, costs, menuItems, mix, now } = input;
+  const { sessions, event, orders, costs, menuItems, mix } = input;
 
   const build = (
     id: string,
@@ -1838,12 +1978,12 @@ export function financeRows(input: {
     ));
   }
 
-  // `now` is taken and unused on purpose: every figure above is a fact about a
-  // period that has already been fixed by the scope, and a finance row that
-  // moved with the clock would put ADR-009's tick back into the memo wall. It
-  // stays in the signature so a later column that genuinely needs it — a live
-  // session's elapsed hours — does not have to change every call site.
-  void now;
+  // No `now`, on purpose (1C-iv, following `moneyLedger`). Every figure above
+  // is a fact about a period the scope has already fixed, and a row that moved
+  // with the clock would put ADR-009's tick back into the memo wall. The one
+  // column that does move — revenue per trading hour, while a session is live —
+  // takes its hours from `AnalyticsView` beside the rows, not through them, so
+  // the tick recomputes a division and not a break-even crossing per row.
   return rows;
 }
 
@@ -2097,6 +2237,144 @@ export function moneyLedger(input: {
 }
 
 /* ------------------------------------------------------------ void rate */
+
+/* -------------------------------------------------------- the business table */
+
+export interface BusinessRow {
+  /** Menu item id, or the category name on a category row. */
+  id: string;
+  name: string;
+  category: string;
+  /** Units made, deal components credited (see `itemPerformance`). */
+  sold: number;
+  revenue: number;
+  /** Frozen line costs. Null when any line sold had none (invariant 2). */
+  cost: number | null;
+  /** Today's price against today's recipe, as a percentage. */
+  marginToday: number | null;
+  /** What actually sold at the costs frozen on it, as a percentage. */
+  realisedMargin: number | null;
+  /** This row's gross profit as a share of every costed row's (ADR-029). */
+  shareOfProfit: number | null;
+  /**
+   * Change in units between the last two sessions, as a percentage; `'new'`
+   * when it did not sell in the earlier one. A trend, never a prediction.
+   */
+  trend: number | 'new' | null;
+  /** Units asked for that the shelf could not make. Null when it never happened. */
+  ranOut: number | null;
+}
+
+/**
+ * The Business table: one row per item, then one per category.
+ *
+ * Every figure here already existed — `itemPerformance` for what sold and what
+ * it cost, `itemMargins` for the two margins, `popularityTrend` for the trend —
+ * and this only lines them up, so the table cannot disagree with the engine.
+ *
+ * **Share of profit excludes the uncosted** (ADR-029). An item whose cost is not
+ * on file has an unknown profit; counting its cost as zero would make its
+ * whole revenue profit and shrink every other item's share to make room, which
+ * is invariant 2's failure arriving as a percentage. So its share is `null` and
+ * the denominator is the costed items alone. The screen says so under the table.
+ *
+ * **Ran out** is `null` for an item that has never had an oversell recorded,
+ * and `0` for one that has, just not in this period — "never" and "not this
+ * time" are different things to know about a burger.
+ *
+ * Add-ons and deals are items like any other here. Nothing is special-cased.
+ */
+export function businessRows(input: {
+  items: ItemPerformance[];
+  margins: ItemMargin[];
+  trend: PopularityTrend[];
+  /** Every oversell on record, to tell "never ran out" from "not this period". */
+  oversells: OversellEvent[];
+}): { items: BusinessRow[]; categories: BusinessRow[] } {
+  const { items, margins, trend, oversells } = input;
+  const marginOf = new Map(margins.map(m => [m.menuItemId, m]));
+  const trendOf = new Map(trend.map(t => [t.menuItemId, t]));
+  const everRanOut = new Set(oversells.map(o => o.menuItemId));
+  for (const item of items) if (item.oversold > 0) everRanOut.add(item.menuItemId);
+
+  // Only costed rows carry a known profit, so only they make up the whole.
+  const costedProfit = items
+    .filter(i => i.costed)
+    .reduce((sum, i) => sum + i.grossProfit, 0);
+  const shareOf = (profit: number) => (costedProfit > 0 ? profit / costedProfit : null);
+
+  const trendValue = (t: PopularityTrend | undefined): BusinessRow['trend'] => {
+    if (!t || t.points.length < 2) return null;
+    if (t.changePct !== null) return t.changePct;
+    return t.latestUnits > 0 ? 'new' : null;
+  };
+
+  const rows: BusinessRow[] = items.map(item => {
+    const margin = marginOf.get(item.menuItemId);
+    return {
+      id: item.menuItemId,
+      name: item.name,
+      category: item.category || 'Uncategorised',
+      sold: item.units,
+      revenue: item.netRevenue,
+      cost: item.costed ? item.cogs : null,
+      marginToday: margin?.today?.marginPct ?? null,
+      realisedMargin: margin?.realised?.marginPct ?? null,
+      shareOfProfit: item.costed ? shareOf(item.grossProfit) : null,
+      trend: trendValue(trendOf.get(item.menuItemId)),
+      ranOut: everRanOut.has(item.menuItemId) ? item.oversold : null,
+    };
+  });
+
+  const byCategory = new Map<string, { rows: BusinessRow[]; perf: ItemPerformance[] }>();
+  items.forEach((item, index) => {
+    const name = rows[index].category;
+    const group = byCategory.get(name) ?? { rows: [], perf: [] };
+    group.rows.push(rows[index]);
+    group.perf.push(item);
+    byCategory.set(name, group);
+  });
+
+  const categories: BusinessRow[] = [...byCategory.entries()].map(([name, group]): BusinessRow => {
+    // A category is only as costed as its least costed item. Summing the known
+    // costs and leaving the rest out would report a margin for revenue whose
+    // cost is partly unknown — the flattering answer, produced automatically.
+    const allCosted = group.perf.every(i => i.costed);
+    const revenue = group.rows.reduce((sum, r) => sum + r.revenue, 0);
+    const cost = allCosted ? group.perf.reduce((sum, i) => sum + i.cogs, 0) : null;
+    const profit = allCosted ? group.perf.reduce((sum, i) => sum + i.grossProfit, 0) : null;
+
+    // Today's margin across the category, weighted by what sold. Null when any
+    // member has no complete recipe today.
+    const sides = group.rows.map(r => ({ r, m: marginOf.get(r.id)?.today ?? null }));
+    const todayKnown = sides.every(s => s.m !== null);
+    const todayPrice = sides.reduce((sum, s) => sum + (s.m?.price ?? 0) * s.r.sold, 0);
+    const todayGross = sides.reduce((sum, s) => sum + (s.m?.grossPerUnit ?? 0) * s.r.sold, 0);
+
+    const latest = group.rows.reduce((sum, r) => sum + (trendOf.get(r.id)?.latestUnits ?? 0), 0);
+    const previous = group.rows.reduce((sum, r) => sum + (trendOf.get(r.id)?.previousUnits ?? 0), 0);
+    const anyTrend = group.rows.some(r => r.trend !== null);
+    const ranOut = group.rows.some(r => r.ranOut !== null)
+      ? group.rows.reduce((sum, r) => sum + (r.ranOut ?? 0), 0)
+      : null;
+
+    return {
+      id: `category:${name}`,
+      name,
+      category: name,
+      sold: group.rows.reduce((sum, r) => sum + r.sold, 0),
+      revenue,
+      cost,
+      marginToday: todayKnown && todayPrice > 0 ? (todayGross / todayPrice) * 100 : null,
+      realisedMargin: profit !== null && revenue > 0 ? (profit / revenue) * 100 : null,
+      shareOfProfit: profit !== null ? shareOf(profit) : null,
+      trend: !anyTrend ? null : previous > 0 ? ((latest - previous) / previous) * 100 : latest > 0 ? 'new' : null,
+      ranOut,
+    };
+  }).sort((a, b) => b.revenue - a.revenue);
+
+  return { items: rows, categories };
+}
 
 export interface VoidStats {
   voided: number;

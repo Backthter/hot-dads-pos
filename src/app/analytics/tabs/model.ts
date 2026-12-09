@@ -17,7 +17,7 @@
 
 export type TabId = 'finance' | 'inventory' | 'business' | 'history';
 
-/** What History is a history *of*. Stock is the last one still empty. */
+/** What History is a history *of*. */
 export type HistorySource = 'orders' | 'stock' | 'money';
 
 /**
@@ -109,15 +109,16 @@ export interface HistorySourceDefinition {
 
 export const HISTORY_SOURCES: readonly HistorySourceDefinition[] = [
   { id: 'orders', label: 'Orders', locked: 'none' },
-  // Quantities, not money. A stock history is the one place a locked till
-  // still needs a straight answer.
+  // Quantities, with one money column. A stock history is the one place a
+  // locked till still needs a straight answer, so it draws under the PIN and
+  // withholds only what a delivery cost — the same split Inventory makes.
+  // Until 1C-iv this was `none` with nothing to withhold, because the source
+  // was an empty state; the Cost column is what made it `money-columns`.
   //
-  // This named the wrong phase until 1C-iii-a. `PHASE-1C.md` resequenced the
-  // work when 1C-ii was inserted — Money moved to 1C-iii and Stock to 1C-iv —
-  // and neither string followed, so the program was telling the shop to expect
-  // a screen in a phase that had already been and gone. Whoever moves a phase
-  // moves the strings that name it; 1C-iii-b cleared Money's by filling it.
-  { id: 'stock', label: 'Stock', locked: 'none', arriving: '1C-iv' },
+  // `arriving` named the wrong phase from the 1C resequencing until
+  // 1C-iii-a. Whoever moves a phase moves the strings that name it; 1C-iv
+  // cleared Stock's by filling it.
+  { id: 'stock', label: 'Stock', locked: 'money-columns' },
   // Closed entirely with the PIN set: every row on it is money, and unlike
   // Inventory there is no quantity underneath to leave visible.
   { id: 'money', label: 'Money', locked: 'all' },

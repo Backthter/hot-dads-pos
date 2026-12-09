@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { Boxes, Coins, History as HistoryIcon, ShoppingBag } from 'lucide-react';
 import { Screen } from './AnalyticsUI';
@@ -12,7 +12,7 @@ import { CostsExplainer } from './CostsExplainer';
 import { ScopePicker } from './ScopePicker';
 import { ExportMenu } from './ExportMenu';
 import { FinanceTab } from './tabs/FinanceTab';
-import { InventoryTab } from './tabs/InventoryTab';
+import { InventoryTab, type StockHistoryPreset } from './tabs/InventoryTab';
 import { BusinessTab } from './tabs/BusinessTab';
 import { HistoryTab } from './tabs/HistoryTab';
 import {
@@ -21,13 +21,13 @@ import {
 } from './tabs/model';
 import { DEFAULT_SCOPE, resolveScope, trendBuckets, type Scope } from './scope';
 import {
-  attachmentPairs, breakEven, breakEvenByItem, bucketsFor, categoryPerformance, costSummary,
-  dataQuality, financeRows, itemMargins, moneyLedger, stockPurchasesValue,
-  deadStock, eventPerformance, foodCost, grainFor, inventoryTurnover, inventoryValue,
-  itemPerformance, popularityTrend, queueBands, salesMix, sessionPerformance, shrinkageValue,
+  attachmentPairs, breakEven, businessRows, breakEvenByItem, costSummary,
+  dataQuality, financeRows, inventoryRows, itemMargins, moneyLedger, stockPurchasesValue,
+  deadStock, foodCost, inventoryTurnover, inventoryValue,
+  itemPerformance, popularityTrend, queueBands, salesMix, shrinkageValue,
   stockoutStats, throughput, totalsFor, tradingHours, voidStats,
 } from './metrics';
-import { eventGroups } from '../lib/sessions';
+import { eventGroups, sessionTradingHours } from '../lib/sessions';
 import type { CostScope, DateRange, FinanceRow } from './metrics';
 import type {
   Category, CostAppliesTo, CostBasis, CostEntry, InventorySnapshot, MenuItem,
@@ -244,7 +244,6 @@ export function AnalyticsView(props: AnalyticsViewProps) {
   // would rebuild both tables on every tick to produce the same answer.
   const items = useMemo(
     () => itemPerformance(scopedOrders, menuItems, range), [scopedOrders, menuItems, range]);
-  const categories = useMemo(() => categoryPerformance(items), [items]);
   /**
    * What sold, per item, with each item's current category.
    *
@@ -255,8 +254,6 @@ export function AnalyticsView(props: AnalyticsViewProps) {
    */
   const mix = useMemo(
     () => salesMix(items, menuItems, menuCategories), [items, menuItems, menuCategories]);
-  const buckets = useMemo(
-    () => bucketsFor(scopedOrders, range, grainFor(range)), [scopedOrders, range]);
   const hours = useMemo(() => tradingHours(scopedOrders, range), [scopedOrders, range]);
   const tp = useMemo(() => throughput(scopedOrders, range), [scopedOrders, range]);
   const bands = useMemo(() => queueBands(scopedOrders, range), [scopedOrders, range]);
@@ -273,12 +270,6 @@ export function AnalyticsView(props: AnalyticsViewProps) {
     [scopedOrders, stockItems, assignments, menuItems, range, food]);
 
   const groups = useMemo(() => eventGroups(events, sessions), [events, sessions]);
-  // Both carry a trading-hours figure taken from the session clock, which runs
-  // while a session is live.
-  const byEvent = useMemo(
-    () => eventPerformance(orders, groups, now).slice(-14), [orders, groups, now]);
-  const bySession = useMemo(
-    () => sessionPerformance(orders, scopedSessions, now), [orders, scopedSessions, now]);
 
   /**
    * Counting stock bought before the period started.
@@ -385,12 +376,40 @@ export function AnalyticsView(props: AnalyticsViewProps) {
       menuItems,
       mix,
       includeUnassigned: !resolved.sessionScoped,
-      now,
     });
   }, [
     scopedSessions, scopedOrders, scopedEntries, menuItems, mix, containingEvent,
-    groups, resolved.scope, resolved.sessionScoped, now,
+    groups, resolved.scope, resolved.sessionScoped,
   ]);
+
+  /**
+   * Trading hours per Finance row, for its *Revenue / hour* column.
+   *
+   * Kept beside the rows rather than inside them. A live session's hours grow
+   * with the clock, and folding them into `financeRows` would rebuild every
+   * row's break-even crossing on each tick to change one division (ADR-009,
+   * `OPEN.md`'s *takes now, does not use it*). This is a handful of
+   * subtractions, so taking the tick is cheap.
+   *
+   * An event row's hours are its members'. The unassigned row has none: those
+   * orders belong to no session, so there is no clock to divide by.
+   */
+  const financeHours = useMemo(() => {
+    const hours = new Map<string, number>();
+    const byId = new Map(sessions.map(s => [s.id, s]));
+    for (const row of financeTableRows) {
+      if (row.kind === 'session') {
+        const session = byId.get(row.id);
+        if (session) hours.set(row.id, sessionTradingHours(session, now));
+      } else if (row.kind === 'event') {
+        const group = groups.find(g => g.id === row.id);
+        if (group) {
+          hours.set(row.id, group.sessions.reduce((sum, s) => sum + sessionTradingHours(s, now), 0));
+        }
+      }
+    }
+    return hours;
+  }, [financeTableRows, sessions, groups, now]);
   /* ----------------------------------------------------- History · Money */
 
   /**
@@ -483,8 +502,15 @@ export function AnalyticsView(props: AnalyticsViewProps) {
     // popularity trend — which walks every order ever taken — on every tick.
     [resolved.sessionScoped, scopedSessions, range, sessions, events],
   );
+  // Every item, not the top eight the old panel showed: the trend is a column
+  // on the Business table now, and a column that stops after eight rows reads
+  // as "no trend" for everything below them.
   const trend = useMemo(
-    () => popularityTrend(orders, menuItems, trendPoints), [orders, menuItems, trendPoints]);
+    () => popularityTrend(orders, menuItems, trendPoints, Number.POSITIVE_INFINITY),
+    [orders, menuItems, trendPoints]);
+  const businessTable = useMemo(
+    () => businessRows({ items, margins, trend, oversells }),
+    [items, margins, trend, oversells]);
   const stockouts = useMemo(
     () => stockoutStats(movements, stockItems, oversells, range),
     [movements, stockItems, oversells, range]);
@@ -495,10 +521,48 @@ export function AnalyticsView(props: AnalyticsViewProps) {
   // move. Cheap enough to take the tick: one pass over the ledger.
   const dead = useMemo(() => deadStock(stockItems, movements, now), [stockItems, movements, now]);
 
+  /**
+   * The moment the Inventory table is read at: the end of the scope, or now if
+   * the scope is still running.
+   *
+   * Taken from `now` but **not keyed on it**. A live scope's table would
+   * otherwise rebuild every five seconds to produce the same rows (ADR-009). It
+   * is keyed on the ledger instead, so a sale rung up during service moves the
+   * moment forward and lands in the table; between sales nothing on the shelf
+   * has changed and nothing is recomputed.
+   */
+  const asOf = useMemo(() => Math.min(range.end, now), [range, movements, stockItems]);
+  const inventoryTableRows = useMemo(
+    () => inventoryRows({ stockItems, movements, sessions, range, asOf }),
+    [stockItems, movements, sessions, range, asOf]);
+
+  /**
+   * Where History · Stock opens when an Inventory figure is tapped.
+   *
+   * Held here because the tap and the table it opens are on different tabs,
+   * and this is the one component that owns both. History · Stock consumes it
+   * once as its starting filter; the user can change it from there.
+   */
+  const [stockPreset, setStockPreset] = useState<StockHistoryPreset | null>(null);
+  const clearStockPreset = useCallback(() => setStockPreset(null), []);
+
+  /**
+   * History · Stock's lines: the period's movements, newest first.
+   *
+   * Every row, reversed ones included — whether to show them is the screen's
+   * toggle, and filtering here would leave it nothing to toggle. Bounded by the
+   * same range the Inventory table summed over, so a tapped figure and the
+   * lines it opens add up.
+   */
+  const stockHistoryRows = useMemo(
+    () => movements
+      .filter(m => m.timestamp >= range.start && m.timestamp < range.end)
+      .sort((a, b) => b.timestamp - a.timestamp),
+    [movements, range]);
+
   const revenuePerHour = resolved.tradingHours > 0
     ? current.netRevenue / resolved.tradingHours : null;
   const busiestHour = hours.reduce((best, h) => (h.orders > best.orders ? h : best), hours[0]);
-  const comparisonLabel = resolved.previous?.label ?? 'previous';
 
   /*
    * The lock, resolved once (ADR-019).
@@ -612,8 +676,9 @@ export function AnalyticsView(props: AnalyticsViewProps) {
                 turnover={turnover}
                 shrink={shrink}
                 dead={dead}
-                bySession={bySession}
                 financeRows={financeTableRows}
+                financeHours={financeHours}
+                sessions={sessions}
                 onPickFinanceRow={openMoneyFor}
                 moneyHidden={lock.moneyHidden}
                 tradingHours={resolved.tradingHours}
@@ -627,8 +692,14 @@ export function AnalyticsView(props: AnalyticsViewProps) {
             {tab === 'inventory' && (
               <InventoryTab
                 key="inventory"
+                rows={inventoryTableRows}
                 moneyHidden={lock.moneyHidden}
                 onOpenInventory={props.onOpenInventory}
+                onOpenHistory={preset => {
+                  setStockPreset(preset);
+                  setHistorySource('stock');
+                  setTab('history');
+                }}
               />
             )}
 
@@ -636,8 +707,8 @@ export function AnalyticsView(props: AnalyticsViewProps) {
               <BusinessTab
                 key="business"
                 current={current}
-                prior={prior}
-                comparisonLabel={comparisonLabel}
+                itemRows={businessTable.items}
+                categoryRows={businessTable.categories}
                 revenuePerHour={revenuePerHour}
                 tradingHours={resolved.tradingHours}
                 sessionScoped={resolved.sessionScoped}
@@ -645,16 +716,9 @@ export function AnalyticsView(props: AnalyticsViewProps) {
                 be={be}
                 beByItem={beByItem}
                 voids={voids}
-                items={items}
-                categories={categories}
-                buckets={buckets}
-                grainLabel={grainFor(range)}
                 hours={hours}
-                byEvent={byEvent}
                 busiestHour={busiestHour}
                 pairs={pairs}
-                trend={trend}
-                trendPoints={trendPoints}
                 eventName={containingEvent?.name ?? null}
                 eventSessionCount={containingEvent?.sessions.length ?? 0}
                 onOpenEvent={containingEvent
@@ -679,6 +743,10 @@ export function AnalyticsView(props: AnalyticsViewProps) {
                 onToggleMoneyWiden={setMoneyWidened}
                 revenueLocked={revenueLocked}
                 onOpenExplainer={() => setSub('explainer')}
+                stockRows={stockHistoryRows}
+                stockMoneyHidden={lock.moneyHidden}
+                stockPreset={stockPreset}
+                onStockPresetUsed={clearStockPreset}
               />
             )}
           </AnimatePresence>

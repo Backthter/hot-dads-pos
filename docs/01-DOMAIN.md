@@ -404,10 +404,14 @@ every row, because a reversal genuinely moved the shelf and `resulting` records
 where it left it. Convention 6 and ADR-017: **effective for economics, every row
 for levels.**
 
-**Stock history** hides reversed pairs by default, with a **Show undone**
-toggle. Shown, a cancelled line is struck through and dimmed and its partner is
-placed next to it — the ledger stays append-only, but add / remove / add is one
-event that did not stand, not three deliveries.
+**Stock history** — the per-item list in the Inventory section, and History ·
+Stock in Analytics (1C-iv) — hides reversed pairs by default, with a **Show
+undone** toggle. The ledger stays append-only, but add / remove / add is one
+event that did not stand, not three deliveries. On History · Stock a line that is
+half of a pair offers its partner (*Show what this undid* / *Show what undid
+this*), found by adjacency on `referenceId`, and shows the two on their own.
+History · Stock filters with the shared condition language through
+`stockFields`; its Cost column is receipts only, `—` for an unpriced one.
 
 ---
 
@@ -646,6 +650,54 @@ denominator is a wrong number, not a conservative one.
 It is closed entirely with the revenue PIN set (`locked: 'all'`). Unlike
 Inventory there is no quantity underneath to leave visible: every row on it is
 money.
+
+---
+
+## The inventory table
+
+`inventoryRows` · `src/app/analytics/metrics.ts` · shown at Analytics · Inventory
+
+One row per stock item, read at an explicit **`asOf`** — `min(range.end, now)`,
+computed in `AnalyticsView` and keyed on the ledger rather than the clock, so a
+past scope reads the past and a live one rebuilds when a sale lands, not every
+tick (ADR-009).
+
+- **On hand** is `ledgerLevelsAt(asOf)` — every row, never filtered (convention
+  6). An item with no ledger at all reads its own `quantity`.
+- **Value** is on hand × today's `costPerUnit`, and `null` for an item with no
+  cost (invariant 2). It is the one money column; the revenue PIN hides it and
+  nothing else (ADR-019).
+- **Used** is sales net of what voids and edits put back (`sold` + `returned`).
+  **Bought** is receipts. **Waste** is `waste` + `drained`. All effective rows
+  only: an undone delivery was never bought.
+- **Count variance** is the sum of the range's `stocktake` deltas, `null` when
+  nothing was counted (ADR-028).
+- **Cover** is in **services** — trading hours left over the median length of a
+  past service — or in **hours** while fewer than three sessions have ended, and
+  `null` when consumption is unreliable. Never days (ADR-027). A projection, not
+  a target (convention 5).
+- **Status** is *out* at or below zero, *low* at or below the threshold.
+
+Tapping *Used*, *Bought*, *Waste* or *Count variance* opens History · Stock on
+that item and the reasons behind the figure, over the same range, so the lines
+add up to the cell.
+
+## The business table
+
+`businessRows` · `src/app/analytics/metrics.ts` · shown at Analytics · Business
+
+Items, then categories: *Sold · Revenue · Cost · Margin today · Realised margin ·
+Share of profit · Trend · Ran out*. Nothing new is computed — it lines up
+`itemPerformance`, `itemMargins` and `popularityTrend`, so it cannot disagree
+with them.
+
+**Share of profit** is over **costed** items only: an uncosted item's share is
+`—` and it is left out of the whole (ADR-029). **Trend** is the change in units
+between the last two sessions — a fact, labelled as one. **Ran out** is `—` for
+an item that never oversold, `0` for one that did but not in this period.
+
+A deal carries its whole price; its components carry the units. Add-ons and deal
+lines are rows like any other.
 
 ---
 
