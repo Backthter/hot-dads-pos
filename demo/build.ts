@@ -173,7 +173,16 @@ async function main() {
       { menuItemId: 'm-xcheese', name: 'Extra cheese', price: 80, quantity: 1, addOnTo: 'm-classic' },
     ],
   };
-  await saveAllData({ ...data, parkedSessions: [...data.parkedSessions, probe] });
+  // Phase 3's column (ADR-039) the same way: the first order goes out once as
+  // a part-loaded grill ticket and comes back as written; the final save below
+  // writes it as it really is (INSERT OR REPLACE), since orders are never
+  // deleted and a probe order of its own would stay in the demo for good.
+  const grillProbe = { ...data.orders[0], status: 'grill' as const, grillLoaded: 2 };
+  await saveAllData({
+    ...data,
+    orders: [grillProbe, ...data.orders.slice(1)],
+    parkedSessions: [...data.parkedSessions, probe],
+  });
 
   // Read it back through the app's own loader. A seed that writes without
   // checking is a seed that produces a database the app cannot open, and finds
@@ -200,6 +209,9 @@ async function main() {
     ['stock_items.portion', JSON.stringify(back.stockItems.find(s => s.id === 's-mince')?.portion),
       JSON.stringify({ label: 'patty', size: 130 })],
     ['stock_items.portion absent', back.stockItems.find(s => s.id === 's-bun')?.portion, undefined],
+    ['orders.grill_loaded', back.orders.find(o => o.id === grillProbe.id)?.grillLoaded, 2],
+    // NULL is "all of it" — absent, never 0 patties on.
+    ['orders.grill_loaded absent', back.orders.find(o => o.id === data.orders[1].id)?.grillLoaded, undefined],
   ].filter(([, got, want]) => got !== want);
   if (lost.length > 0) {
     throw new Error(`Round trip changed: ${lost.map(l => `${l[0]} ${String(l[1])} ≠ ${String(l[2])}`).join(', ')}`);
@@ -219,7 +231,7 @@ async function main() {
   if (mismatch.length > 0) {
     throw new Error(`Round trip lost rows: ${mismatch.map(m => `${m[0]} ${m[1]}/${m[2]}`).join(', ')}`);
   }
-  console.log('Round trip through loadAllData: every row came back, add-ons, patties and portions included.');
+  console.log('Round trip through loadAllData: every row came back, add-ons, patties, portions and part-loads included.');
 
   report(data);
 

@@ -1,10 +1,11 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { SessionBar } from '../components/SessionBar';
 import { ScreenShell } from '../components/ScreenShell';
 import { Section } from '../components/Section';
 import { NavSlot, NavTabs } from '../components/Navigation';
 import { HINT, SegmentedControl } from '../ui';
 import { withDisplayNumbers } from '../lib/sessions';
+import { grillUsed } from '../lib/orders';
 import type { OrdersHandle, SessionsHandle } from '../state';
 import type { MenuItem, Order } from '../types';
 
@@ -17,17 +18,23 @@ import type { MenuItem, Order } from '../types';
 export interface BoardScreenProps {
   orders: OrdersHandle;
   sessions: SessionsHandle;
-  grillCapacity: number;
+  /** Patties that fit on the grill (Phase 3, D2). */
+  grillPatties: number;
   onOtherBoard: () => void;
   /** For the burger tally under each ticket — the current menu (D10). */
   menuItems: MenuItem[];
 }
 
 export function BoardScreen({
-  orders, sessions, grillCapacity, onOtherBoard, menuItems,
+  orders, sessions, grillPatties, onOtherBoard, menuItems,
 }: BoardScreenProps) {
   const sessionIsLive = sessions.state.live !== null;
-  const grillIsFull = orders.state.grill.length >= grillCapacity;
+  // Patties on the grill against what fits, for the Grill header and for each
+  // ticket's Grill target (Phase 3).
+  const grillRoom = useMemo(
+    () => ({ used: grillUsed(orders.state.grill, menuItems), capacity: grillPatties }),
+    [orders.state.grill, menuItems, grillPatties],
+  );
 
   /**
    * Re-labels a band with session ticket numbers while a session is live.
@@ -83,15 +90,15 @@ export function BoardScreen({
             onEditEvent={sessions.actions.editEvent}
             onDeleteEvent={sessions.actions.deleteEvent}
           />
-          <Section title="PREPARING" status="preparing" orders={numbered(orders.state.preparing)} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={true} pendingDeleteId={orders.state.pendingDeleteId} onDelete={orders.actions.voidOrder} showTimestamp={true} menuItems={menuItems} />
-          <Section title="ON THE GRILL" status="grill" orders={numbered(orders.state.grill)} capacity={grillCapacity} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={true} pendingDeleteId={orders.state.pendingDeleteId} onDelete={orders.actions.voidOrder} showTimestamp={true} menuItems={menuItems} />
-          <Section title="READY" status="ready" orders={numbered(orders.state.ready)} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={true} pendingDeleteId={orders.state.pendingDeleteId} onDelete={orders.actions.voidOrder} showTimestamp={true} menuItems={menuItems} />
+          <Section title="PREPARING" status="preparing" orders={numbered(orders.state.preparing)} editingOrderIds={orders.state.editingOrderIds} grillRoom={grillRoom} onEditOrder={orders.actions.startEditingOrder} showDelete={true} pendingDeleteId={orders.state.pendingDeleteId} onDelete={orders.actions.voidOrder} showTimestamp={true} menuItems={menuItems} />
+          <Section title="ON THE GRILL" status="grill" orders={numbered(orders.state.grill)} onLoadMore={orders.actions.loadMoreOnGrill} editingOrderIds={orders.state.editingOrderIds} grillRoom={grillRoom} onEditOrder={orders.actions.startEditingOrder} showDelete={true} pendingDeleteId={orders.state.pendingDeleteId} onDelete={orders.actions.voidOrder} showTimestamp={true} menuItems={menuItems} />
+          <Section title="READY" status="ready" orders={numbered(orders.state.ready)} editingOrderIds={orders.state.editingOrderIds} grillRoom={grillRoom} onEditOrder={orders.actions.startEditingOrder} showDelete={true} pendingDeleteId={orders.state.pendingDeleteId} onDelete={orders.actions.voidOrder} showTimestamp={true} menuItems={menuItems} />
           <Section
             title="COMPLETED"
             status="completed"
             orders={numbered(completedOrders)}
             editingOrderIds={orders.state.editingOrderIds}
-            grillIsFull={grillIsFull}
+            grillRoom={grillRoom}
             onEditOrder={orders.actions.startEditingOrder}
             showDelete={true}
             pendingDeleteId={orders.state.pendingDeleteId}

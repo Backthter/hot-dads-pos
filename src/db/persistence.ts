@@ -150,6 +150,8 @@ function parseOrders(rows: Record<string, unknown>[], itemsByOrderId: Record<str
       grilledAt: r.grilled_at != null ? Number(r.grilled_at) : undefined,
       readyAt: r.ready_at != null ? Number(r.ready_at) : undefined,
       completedAt: r.completed_at != null ? Number(r.completed_at) : undefined,
+      // NULL is "all of it", never 0 patties on (ADR-039).
+      grillLoaded: r.grill_loaded != null ? Number(r.grill_loaded) : undefined,
       sessionId: r.session_id ? String(r.session_id) : undefined,
       sessionTicket: r.session_ticket != null ? Number(r.session_ticket) : undefined,
     };
@@ -193,7 +195,7 @@ export async function loadAllData(): Promise<PersistedData | null> {
     }));
     const menuItems = linkDealItems(rawMenuItems);
 
-    const orderRows = await db.select<Record<string, unknown>[]>('SELECT id, seq, order_number, customer_name, notes, status, subtotal, discount_kind, discount_value, discount_amount, tax_rate, tax_amount, total, timestamp, edited_at, edit_count, paid, voided_at, void_reason, grilled_at, ready_at, completed_at, session_id, session_ticket FROM orders ORDER BY timestamp');
+    const orderRows = await db.select<Record<string, unknown>[]>('SELECT id, seq, order_number, customer_name, notes, status, subtotal, discount_kind, discount_value, discount_amount, tax_rate, tax_amount, total, timestamp, edited_at, edit_count, paid, voided_at, void_reason, grilled_at, ready_at, completed_at, session_id, session_ticket, grill_loaded FROM orders ORDER BY timestamp');
     const orderItemRows = await db.select<Record<string, unknown>[]>('SELECT order_id, menu_item_id, name, price, quantity, deal_items, unit_cost, oversold_quantity, add_on_to FROM order_items');
     const itemsByOrderId: Record<string, Record<string, unknown>[]> = {};
     for (const item of orderItemRows) {
@@ -381,7 +383,7 @@ async function runSave(data: PersistedData): Promise<void> {
     // deleting it would take yesterday's revenue with it.
     for (const order of data.orders) {
       await db.execute(
-        'INSERT OR REPLACE INTO orders (id, seq, order_number, customer_name, notes, status, subtotal, discount_kind, discount_value, discount_amount, tax_rate, tax_amount, total, timestamp, edited_at, edit_count, paid, voided_at, void_reason, grilled_at, ready_at, completed_at, session_id, session_ticket) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT OR REPLACE INTO orders (id, seq, order_number, customer_name, notes, status, subtotal, discount_kind, discount_value, discount_amount, tax_rate, tax_amount, total, timestamp, edited_at, edit_count, paid, voided_at, void_reason, grilled_at, ready_at, completed_at, session_id, session_ticket, grill_loaded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           order.id, order.seq, order.orderNumber, order.customerName, order.notes, order.status,
           order.subtotal, order.discount?.kind ?? null, order.discount?.value ?? null,
@@ -391,6 +393,7 @@ async function runSave(data: PersistedData): Promise<void> {
           order.voidedAt ?? null, order.voidReason ?? null,
           order.grilledAt ?? null, order.readyAt ?? null, order.completedAt ?? null,
           order.sessionId ?? null, order.sessionTicket ?? null,
+          order.grillLoaded ?? null,
         ]
       );
       // Replace all items for this order

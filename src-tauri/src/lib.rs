@@ -282,6 +282,11 @@ fn run_migrations(db_path: &PathBuf) {
     // in the ledger or the costing reads it.
     add_column_if_missing(&conn, "stock_items", "portion", "TEXT");
 
+    // Phase 3: patties of a part-loaded grill ticket (ADR-039). Nullable, no
+    // default — NULL on a grill ticket is "all of it", which is every ticket
+    // grilled before this column existed.
+    add_column_if_missing(&conn, "orders", "grill_loaded", "INTEGER");
+
     // Indexes come after the columns above exist, or a fresh upgrade would fail.
     let _ = conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_orders_timestamp ON orders (timestamp);

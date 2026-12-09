@@ -485,6 +485,32 @@ lens not yet applied there. No demo recipe uses mince, so nothing shows it.
 
 ---
 
+## An edit can put a grill ticket over the grill's capacity
+
+**Found:** Phase 3 · **Take it:** if it happens at the stall
+**Where:** `commitEdit` in `src/app/state/useOrders.ts` carries `grillLoaded`
+through; `loadedOnGrill` in `src/app/lib/orders.ts`.
+
+**What happens if it is not fixed:** a ticket fully on the grill
+(`grillLoaded` absent — *all of it*) that is edited to add a burger counts the
+new patties as on the grill too, so the header can read *10 / 8 patties*. Nothing
+is lost: the grill simply refuses more until it drops back. The fix — on edit,
+pin `grillLoaded` to the old load when the new one is larger — was left because
+the edit path settles money and is deliberately not touched for a display rule.
+
+---
+
+## The collapsed grill strip does not show a part-load
+
+**Found:** Phase 3 · **Take it:** Phase 7, with the look
+**Where:** the `collapsed` branch of `Section` in `src/app/components/Section.tsx`.
+
+**What happens if it is not fixed:** scrolled down with the grill collapsed to
+its strip, a ticket with only 2 of 3 patties on looks like any other. The full
+section shows *2/3 on*; the strip is a reminder, not a workspace.
+
+---
+
 ## A session's pauses are stored as a total, not as times
 
 **Found:** 1E · **Take it:** unassigned — only if the pace band proves wrong in use

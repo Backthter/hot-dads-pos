@@ -115,12 +115,14 @@ interface TicketProps extends TicketFaceProps {
   orderId: string;
   /** Actions that are meaningless for this ticket, e.g. Ready on a ready ticket. */
   disabledActions?: TicketAction[];
+  /** A target's caption in place of its usual one — *2 of 3 fit — put 2 on*. */
+  actionLabels?: Partial<Record<TicketAction, string>>;
   /** Editing tickets are frozen: pressing jumps to their session instead. */
   frozen?: boolean;
   onFrozenPress?: () => void;
 }
 
-export function Ticket({ orderId, disabledActions, frozen, onFrozenPress, ...face }: TicketProps) {
+export function Ticket({ orderId, disabledActions, actionLabels, frozen, onFrozenPress, ...face }: TicketProps) {
   const { beginPress, activeOrderId } = useTicketMenu();
   const ref = useRef<HTMLDivElement | null>(null);
   const isActive = activeOrderId === orderId;
@@ -145,6 +147,7 @@ export function Ticket({ orderId, disabledActions, frozen, onFrozenPress, ...fac
         rect,
         status: face.status,
         disabled: disabledActions,
+        labels: actionLabels,
         preview: <TicketFace {...face} />,
       },
       e.clientX,

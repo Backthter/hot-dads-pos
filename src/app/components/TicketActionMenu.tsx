@@ -171,6 +171,11 @@ export interface TicketMenuPayload {
   status?: string;
   /** Actions that cannot be performed right now, e.g. a full grill. */
   disabled?: TicketAction[];
+  /**
+   * A caption in place of an action's usual one, saying what releasing will
+   * actually do: *2 of 3 fit — put 2 on*, *Grill full* (Phase 3, D4).
+   */
+  labels?: Partial<Record<TicketAction, string>>;
 }
 
 interface TicketMenuContextValue {
@@ -755,7 +760,7 @@ function TicketMenuOverlay({
         const isCommitting = committing === action;
         const pos = place(geometry);
         const isDisc = geometry.vector.x !== 0;
-        const caption = disabled && action === 'grill' ? 'Full' : meta.short;
+        const caption = payload.labels?.[action] ?? (disabled && action === 'grill' ? 'Full' : meta.short);
         const tint = isDenied ? DENIED_COLOR : meta.color;
         const fg = isDenied ? '#fff' : isArmed ? meta.onColor : meta.color;
 
@@ -819,7 +824,7 @@ function TicketMenuOverlay({
                   className="font-['Segoe_UI',sans-serif] text-[12px] font-bold uppercase tracking-[0.7px]"
                   style={{ color: fg }}
                 >
-                  {isDenied ? 'Full' : meta.label}
+                  {isDenied ? (payload.labels?.[action] ?? 'Full') : (payload.labels?.[action] ?? meta.label)}
                 </span>
               )}
             </motion.span>

@@ -7,6 +7,7 @@ import {
   computeTotals,
   formatOrderNumber,
   newOrderId,
+  grillPut,
   liveOrderCount,
   lineKey,
   voidInLists,
@@ -53,7 +54,8 @@ export interface OrdersDeps {
 
   /** Settings. */
   activeTaxRate: number;
-  grillCapacityRef: MutableRefObject<number>;
+  /** Patties that fit on the grill (Phase 3, D2). */
+  grillPattiesRef: MutableRefObject<number>;
   revenuePin: string;
   printOrderIfNeeded: (order: Order) => Promise<void>;
   printEditedOrder: (order: Order) => Promise<void>;
@@ -76,7 +78,7 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
     applyStockChanges, deductStockForCart, returnStockForCart,
     logOversell, claimPendingOversells,
     claimTicket, sessionsRef,
-    activeTaxRate, grillCapacityRef, revenuePin,
+    activeTaxRate, grillPattiesRef, revenuePin,
     printOrderIfNeeded, printEditedOrder,
     explainNotUndoable, currentView, navigateTo,
   } = deps;
@@ -524,6 +526,9 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
       voidedAt: original?.voidedAt,
       voidReason: original?.voidReason,
       grilledAt: original?.grilledAt,
+      // How much of it is on the grill is a fact about the grill, not about
+      // what was ordered; `loadedOnGrill` caps it if the edit took patties off.
+      grillLoaded: original?.grillLoaded,
       readyAt: original?.readyAt,
       completedAt: original?.completedAt,
     };
@@ -634,10 +639,17 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
   ) => {
     // Frozen while being edited — the edit session owns it until commit or cancel.
     if (parkedSessions.some(s => s.editingOrderId === orderId)) return;
-    // The grill has a fixed number of slots.
-    if (status === 'grill' && !orders.some(o => o.id === orderId && o.status === 'grill')
-        && orders.filter(o => o.status === 'grill').length >= grillCapacityRef.current) {
-      return;
+    // The grill holds a number of patties, not of tickets (Phase 3, D1). As
+    // many of the ticket's patties go on as fit (D4): all of them, or some —
+    // recorded as `grillLoaded` — or, with no room at all, none and the move
+    // is refused. A ticket with no burgers always fits. `grillPut` works from
+    // the same `fitOnGrill` as the ticket menu's Grill target, so what the
+    // target said is what happens.
+    const target = orders.find(o => o.id === orderId);
+    let grillPlan: ReturnType<typeof grillPut> = null;
+    if (status === 'grill' && target && target.status !== 'grill') {
+      grillPlan = grillPut(target, orders, menuItems, grillPattiesRef.current);
+      if (!grillPlan) return;
     }
     let movedOrder: Order | undefined;
     const now = Date.now();
@@ -649,7 +661,10 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
       completed: 'Completed',
       parked: 'Parked',
     };
-    updateOrders(`Moved #${moving?.orderNumber ?? '—'} to ${STAGE_NAME[status]}`, prev => {
+    const label = grillPlan && grillPlan.grillLoaded !== undefined
+      ? `Put ${grillPlan.put} of #${moving?.orderNumber ?? '—'}'s patties on the grill`
+      : `Moved #${moving?.orderNumber ?? '—'} to ${STAGE_NAME[status]}`;
+    updateOrders(label, prev => {
       const order = prev.find(o => o.id === orderId);
       if (order && status === 'preparing') {
         movedOrder = { ...order, status, paid: paid ?? order.paid };
@@ -666,13 +681,36 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
           grilledAt: status === 'grill' ? o.grilledAt ?? now : o.grilledAt,
           readyAt: status === 'ready' ? o.readyAt ?? now : o.readyAt,
           completedAt: status === 'completed' ? o.completedAt ?? now : o.completedAt,
+          // Part-loaded only while on the grill: moving to Ready or anywhere
+          // else clears it (D5). Undo puts the whole array back, so undoing a
+          // partial load restores the count with the status.
+          grillLoaded: status !== 'grill'
+            ? undefined
+            : o.status === 'grill' ? o.grillLoaded : grillPlan?.grillLoaded,
         };
       });
     });
     if (movedOrder) {
       printOrderIfNeeded(movedOrder);
     }
-  }, [parkedSessions, orders, grillCapacityRef, updateOrders, printOrderIfNeeded]);
+  }, [parkedSessions, orders, grillPattiesRef, menuItems, updateOrders, printOrderIfNeeded]);
+
+  /**
+   * Puts more of a part-loaded ticket's patties on the grill — as many as now
+   * fit (D5). Tapped from the ticket's *2/3 on* badge. Nothing happens when
+   * none fit; the badge stays, saying how many are on.
+   */
+  const loadMoreOnGrill = useCallback((orderId: string) => {
+    if (parkedSessions.some(s => s.editingOrderId === orderId)) return;
+    const target = orders.find(o => o.id === orderId);
+    if (!target || target.status !== 'grill' || target.grillLoaded === undefined) return;
+    const plan = grillPut(target, orders, menuItems, grillPattiesRef.current);
+    if (!plan) return;
+    updateOrders(
+      `Put ${plan.put} more of #${target.orderNumber} on the grill`,
+      prev => prev.map(o => (o.id === orderId ? { ...o, grillLoaded: plan.grillLoaded } : o)),
+    );
+  }, [parkedSessions, orders, menuItems, grillPattiesRef, updateOrders]);
 
   /**
    * Pulls an order back into the ordering area as an edit session. The order
@@ -932,6 +970,7 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
       checkout,
       checkoutParkedSession,
       moveOrder,
+      loadMoreOnGrill,
       startEditingOrder,
       voidOrder,
       commitVoid,

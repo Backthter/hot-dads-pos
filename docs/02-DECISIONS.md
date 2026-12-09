@@ -1865,3 +1865,43 @@ changing because a stock item's display was edited. The Edit field says
 conversion movement nobody would remember to record. *A new unit in the family*
 — `toBase` would have a per-item factor, and every reader of `unit` would have
 to learn that one unit means different amounts on different items.
+
+---
+
+## ADR-039 — The grill counts patties; partial loading is a count
+
+**Status:** accepted · 2026-12 · Phase 3 · Reads ADR-032's `patties`, in place of
+`V1-PERSONAL.md` Phase 3's `grillLoad` field
+
+**Context:** The grill's capacity counted tickets. A one-burger ticket and a
+six-burger ticket took one slot each, so the board said *3/8* with the grill
+packed solid, and refused a single Classic while it had room for four. The
+refusal was a greyed-out target with no reason.
+
+**Decision:**
+
+- **Load is patties**, derived, never stored on the menu: `grillLoad(order, menu)`
+  is Σ size × count over `ticketTally(...).bySize` (`lib/orders.ts`). ADR-032
+  already declared patties per item and placed add-on patties round-robin, so
+  `V1-PERSONAL.md`'s separate `MenuItem.grillLoad` would have been a second
+  declaration of the same fact. Read from the current menu, like the tally.
+- **Capacity is patties that fit**: a new setting `grill_patties`, default 8. The
+  old `grill_capacity` (tickets) is still loaded and saved and read by nothing —
+  a stored ticket count is not reinterpreted as patties.
+- **Partial loading is a count**: `Order.grillLoaded` / `orders.grill_loaded
+  INTEGER`, nullable, no default. Absent on a grill ticket means *all of it* —
+  every ticket grilled before this column, and every one that fitted whole — so
+  no old row needs rewriting. `loadedOnGrill` caps it at the load.
+- **One function decides the label and the move.** `fitOnGrill` → `grillOffer`
+  (*all*, *part*, *full*) gives the Grill target its caption — *2 of 3 fit — put
+  2 on*, *Grill full* — and `grillPut` gives `moveOrder` and `loadMoreOnGrill`
+  what to write. Both read the same `fitOnGrill`, so the target cannot promise
+  what releasing will not do. Only *full* disables the target.
+- Leaving the grill clears `grillLoaded`. Both writes go through
+  `updateOrders`, so undo restores it with the status.
+
+**Rejected:** *A per-ticket boolean* — the grill really does take two of three
+patties, and a feature that cannot say so gets switched off. *Disabling the
+target when a ticket does not fit whole* — the old opacity, with a better number.
+*Gating it behind `can.grillBoard`* — there is no capability seam (the prompt's
+A8); it ships ungated.

@@ -31,7 +31,15 @@ export function useSettings(currentView: View) {
   const [discountRequiresPin, setDiscountRequiresPin] = useState(false);
   const [taxEnabled, setTaxEnabled] = useState(false);
   const [taxRateInput, setTaxRateInput] = useState('0');
+  /**
+   * The old grill capacity, in **tickets**. Still loaded and saved, and read
+   * by nothing (Phase 3, D2): gate parsers, never data. A stored ticket count
+   * is not reinterpreted as patties — a shop that set 4 tickets meant
+   * something like 8–16 patties, and guessing would be wrong both ways.
+   */
   const [grillCapacityInput, setGrillCapacityInput] = useState('8');
+  /** How many patties fit on the grill at once (Phase 3, D2). Default 8. */
+  const [grillPattiesInput, setGrillPattiesInput] = useState('8');
   const [tapToExpandParked, setTapToExpandParked] = useState(false);
   /**
    * Whether the fixed/variable migration notice has been dealt with.
@@ -51,13 +59,13 @@ export function useSettings(currentView: View) {
   const [currentRevenuePin, setCurrentRevenuePin] = useState(DEFAULT_REVENUE_PIN);
 
   /**
-   * Live mirror of the grill capacity, assigned during render.
+   * Live mirror of the grill capacity in patties, assigned during render.
    *
    * `moveOrder` is called from a drag handler and has to know whether the grill
    * is full at the moment of the drop, not as of the last render it closed
    * over.
    */
-  const grillCapacityRef = useRef(8);
+  const grillPattiesRef = useRef(8);
 
   /** Wraps a setting change so it can be taken back like anything else. */
   const recordSetting = useCallback(<T,>(
@@ -102,6 +110,9 @@ export function useSettings(currentView: View) {
 
     const savedGrillCapacity = await getAppSetting('grill_capacity');
     if (savedGrillCapacity !== null) setGrillCapacityInput(savedGrillCapacity);
+
+    const savedGrillPatties = await getAppSetting('grill_patties');
+    if (savedGrillPatties !== null) setGrillPattiesInput(savedGrillPatties);
 
     const savedTapToExpand = await getAppSetting('tap_to_expand_parked');
     if (savedTapToExpand !== null) setTapToExpandParked(savedTapToExpand === 'true');
@@ -248,9 +259,9 @@ export function useSettings(currentView: View) {
 
   /** Tax rate in force right now; 0 whenever the setting is switched off. */
   const activeTaxRate = taxEnabled ? Math.max(0, parseFloat(taxRateInput) || 0) : 0;
-  const grillCapacity = Math.max(1, parseInt(grillCapacityInput) || 8);
+  const grillPatties = Math.max(1, parseInt(grillPattiesInput) || 8);
   // Mirror for the drag handlers, assigned during render.
-  grillCapacityRef.current = grillCapacity;
+  grillPattiesRef.current = grillPatties;
 
   return {
     state: {
@@ -261,8 +272,9 @@ export function useSettings(currentView: View) {
       taxRateInput,
       activeTaxRate,
       grillCapacityInput,
-      grillCapacity,
-      grillCapacityRef,
+      grillPattiesInput,
+      grillPatties,
+      grillPattiesRef,
       tapToExpandParked,
       costBasisNoticeDismissed,
       lightMode,
@@ -281,6 +293,7 @@ export function useSettings(currentView: View) {
       setTaxEnabled,
       setTaxRateInput,
       setGrillCapacityInput,
+      setGrillPattiesInput,
       setTapToExpandParked,
       setCostBasisNoticeDismissed,
       setLightMode,
@@ -310,7 +323,7 @@ export type SettingsHandle = ReturnType<typeof useSettings>;
 export function useSettingsPersistence(settings: SettingsHandle, dataLoaded: boolean): void {
   const {
     autoPrint, printerName, discountRequiresPin, taxEnabled, taxRateInput,
-    lightMode, grillCapacityInput, tapToExpandParked, uiScale,
+    lightMode, grillCapacityInput, grillPattiesInput, tapToExpandParked, uiScale,
     costBasisNoticeDismissed,
   } = settings.state;
 
@@ -324,11 +337,12 @@ export function useSettingsPersistence(settings: SettingsHandle, dataLoaded: boo
       await setAppSetting('tax_rate', taxRateInput);
       await setAppSetting('light_mode', String(lightMode));
       await setAppSetting('grill_capacity', grillCapacityInput);
+      await setAppSetting('grill_patties', grillPattiesInput);
       await setAppSetting('tap_to_expand_parked', String(tapToExpandParked));
       await setAppSetting('ui_scale', String(uiScale));
       await setAppSetting('cost_basis_notice_dismissed', String(costBasisNoticeDismissed));
     })();
   }, [autoPrint, printerName, discountRequiresPin, taxEnabled, taxRateInput,
-      lightMode, grillCapacityInput, tapToExpandParked, uiScale,
+      lightMode, grillCapacityInput, grillPattiesInput, tapToExpandParked, uiScale,
       costBasisNoticeDismissed, dataLoaded]);
 }

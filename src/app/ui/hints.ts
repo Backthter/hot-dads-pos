@@ -46,7 +46,7 @@ export const HINT = {
   voidOrder:
     'Cancel this order. It stops counting towards your takings, its ingredients go back into stock, and it leaves the board — but it stays in your records, so the day\'s history is still true.',
   ticketPress: 'Press and hold a ticket, then push towards the stage you want to move it to.',
-  grillFull: 'The grill is full. Move something off it before adding another.',
+  grillFull: 'The grill is full of patties. Move something off it before adding more.',
   editingTicket: 'This ticket is open for editing in the ordering panel. Finish or cancel the edit to move it again.',
   collapsedGrill: 'Tap to scroll back to the top and see the grill in full.',
   completedThisSession: 'Show only the orders completed since this session started.',
@@ -100,7 +100,7 @@ export const HINT = {
   breakEven: 'How much you need to take before the day starts making money.',
 
   /* ------------------------------------------------------------- settings */
-  grillCapacity: 'How many tickets fit on the grill at once. Once it is full, the Grill action stops being offered until something comes off.',
+  grillCapacity: 'How many patties fit on the grill at once. A double is two, a Meal Deal of two doubles is four. A ticket that does not fit says how many of its patties would, and a ticket with no burgers always fits.',
   tapToExpandParked: 'Let a tap on a parked order open its buttons, instead of only being able to drag it.',
   salesTax: 'Adds tax on top of the discounted price. Each order remembers the rate it was sold at, so changing this never rewrites the past.',
   discountPin: 'Ask for the manager PIN before any discount can be applied.',
