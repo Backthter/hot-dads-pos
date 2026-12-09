@@ -61,7 +61,8 @@ export const HINT = {
   ungroupSession: 'Take this session out of its event. It will still be reported on its own.',
 
   /* ------------------------------------------------------------ inventory */
-  addStock: 'Add what has arrived. Enter it by hand, or by the packet if you have set a packet size.',
+  shelf: 'Everything you keep, and how much is left. Tap an item to add a delivery, write off waste, count it or edit it.',
+  newStockItem: 'Something new to keep on the shelf — give it a name, a unit and how much you have.',
   assignStock: 'What one of each menu item uses from the shelf, so selling it takes the right amount off and its cost is known.',
   stockHistory: 'Everything that has gone in or out, newest first.',
   undoMovement: 'Put this back the way it was. The correction is recorded rather than the original being erased, so the shelf and the history always agree.',
