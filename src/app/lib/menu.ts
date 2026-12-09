@@ -99,3 +99,20 @@ export function soldSeparately(deal: MenuItem, menuItems: MenuItem[]): number | 
   }
   return total;
 }
+
+/**
+ * A list with the item at `from` moved to `to`, everything else in its order.
+ *
+ * The category drag (Phase 4, 4.7) reorders a local draft with this on every
+ * pointer move and commits the result once, on Done, as one undo step. Before,
+ * each pointer move wrote the real order — the till's category tabs shuffled
+ * live under a drag, and one drag was a dozen undo steps. Out-of-range indices
+ * return the list unchanged rather than inventing a position.
+ */
+export function reorder<T>(items: readonly T[], from: number, to: number): T[] {
+  const out = [...items];
+  if (from < 0 || from >= out.length || to < 0 || to >= out.length || from === to) return out;
+  const [moved] = out.splice(from, 1);
+  out.splice(to, 0, moved);
+  return out;
+}

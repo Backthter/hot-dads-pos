@@ -41,7 +41,7 @@ export function SettingsScreen({
       onAddCategory={menu.actions.addCategory}
       onUpdateCategory={menu.actions.updateCategory}
       onDeleteCategory={menu.actions.deleteCategory}
-      onReorderCategories={menu.actions.reorderCategory}
+      onReorderCategories={menu.actions.setCategoryOrder}
       onAddMenuItem={menu.actions.addMenuItem}
       onUpdateMenuItem={menu.actions.updateMenuItem}
       onDeleteMenuItem={menu.actions.deleteMenuItem}

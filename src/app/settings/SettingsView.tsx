@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { createPortal } from 'react-dom';
 import {
   ArrowUpDown, Check, GripVertical, Lock, Monitor, Percent, Plus, Printer,
   ShieldCheck, SlidersHorizontal, Trash2, Utensils, UtensilsCrossed, X,
@@ -13,9 +14,9 @@ import { useStickyState } from '../lib/screenState';
 import {
   Button, DANGER, ELEVATION, HINT, IconButton, NumberStepper, Panel, ScreenHeading,
   SegmentedControl, Select, SettingRow, TextInput, Toggle, Tooltip, alpha, useSection, useToast,
-  DURATION, EASE, GLIDE, SUCCESS, capitalizeFirst, useReducedMotion,
+  DURATION, EASE, GLIDE, SUCCESS, capitalizeFirst, measure, pointerPoint, useReducedMotion,
 } from '../ui';
-import { isDealItem, isSystemCategory, soldSeparately } from '../lib/menu';
+import { isDealItem, isSystemCategory, reorder, soldSeparately } from '../lib/menu';
 import { itemsWithoutRecipe, unitCostFor } from '../lib/inventory';
 import { NoRecipeBadge } from '../components/NoRecipeBadge';
 import type { Category, MenuItem, MenuItemStockAssignment, StockItem } from '../types';
@@ -39,7 +40,8 @@ export interface SettingsViewProps {
   onAddCategory: (name: string) => void;
   onUpdateCategory: (id: string, patch: Partial<Category>) => void;
   onDeleteCategory: (id: string) => void;
-  onReorderCategories: (draggedId: string, targetId: string) => void;
+  /** The categories in their new order, once, as one undo step (4.7). */
+  onReorderCategories: (ids: string[]) => void;
   onAddMenuItem: (name: string, price: number, category: string) => void;
   onUpdateMenuItem: (id: string, patch: Partial<MenuItem>) => void;
   onDeleteMenuItem: (id: string) => void;
@@ -135,14 +137,25 @@ function MenuSettings({
   const [itemPrice, setItemPrice] = useState('');
   const [itemCategory, setItemCategory] = useState(categories[0]?.name ?? 'Food');
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const [reordering, setReordering] = useState(false);
+  /**
+   * The category order being dragged, or null when not reordering. Nothing
+   * outside this screen sees it until Done commits it as one undo step (4.7);
+   * Back throws it away.
+   */
+  const [draftOrder, setDraftOrder] = useState<string[] | null>(null);
+  const reordering = draftOrder !== null;
 
   // Back closes whichever form is open before it leaves Settings.
   useBackHandler(addingCategory, 'the new category form', () => setAddingCategory(false));
   useBackHandler(addingItem, 'the new item form', () => setAddingItem(false));
-  useBackHandler(reordering, 'category reordering', () => setReordering(false));
+  useBackHandler(reordering, 'category reordering', () => setDraftOrder(null));
 
   const sorted = [...categories].sort((a, b) => a.order - b.order);
+  const toggleReordering = () => {
+    if (draftOrder === null) { setDraftOrder(sorted.map(c => c.id)); return; }
+    onReorderCategories(draftOrder);
+    setDraftOrder(null);
+  };
 
   /**
    * Items grouped under the category they belong to.
@@ -191,7 +204,7 @@ function MenuSettings({
             <Button
               variant="secondary"
               icon={<ArrowUpDown size={17} />}
-              onClick={() => setReordering(v => !v)}
+              onClick={toggleReordering}
               active={reordering}
             >
               {reordering ? 'Done' : 'Reorder'}
@@ -255,8 +268,11 @@ function MenuSettings({
 
         {reordering && (
           <Collapse key="reorder">
-            <Panel title="Category order" subtitle="Drag a category to move it. The others step aside as it passes.">
-              <CategoryReorderList categories={sorted} onReorder={onReorderCategories} />
+            <Panel
+              title="Category order"
+              subtitle="Drag a category to move it. Nothing changes on the till until you press Done — and then it is one undo."
+            >
+              <CategoryReorderList categories={sorted} order={draftOrder ?? []} onChange={setDraftOrder} />
             </Panel>
           </Collapse>
         )}
@@ -498,84 +514,113 @@ function CategoryPanel({
 }
 
 /**
- * Dragging a category to a new position.
+ * Dragging a category to a new position (Phase 4, 4.7).
  *
- * The old version tracked the pointer with `elementFromPoint` and only committed
- * on release, so nothing moved until you let go and there was no way to see
- * where the thing would land. Here the list reorders live as the dragged row
- * passes each neighbour, and every other row animates into its new place — so
- * the destination is not something to be indicated, it is simply where the row
- * already is.
+ * Two things were wrong with the version before. It wrote the real order on
+ * every pointer move, so the till's tabs shuffled live under the finger and one
+ * drag was a dozen undo steps; now it reorders `order`, a draft its parent
+ * holds, and the parent commits it once, on **Done**, as one step. And the
+ * dragged row stayed in the flow at 1.02×, so nothing lifted and the gap it
+ * would land in never opened; now a **floating copy** follows the pointer —
+ * lifted, slightly turned, a little see-through — while its place in the list
+ * is a **dashed outline** that moves to wherever it would drop, the other rows
+ * gliding aside to open that gap. On release the copy settles into the
+ * outline with `GLIDE`. With reduced motion the copy neither turns nor scales,
+ * and nothing glides.
  */
 function CategoryReorderList({
-  categories, onReorder,
+  categories, order, onChange,
 }: {
   categories: Category[];
-  onReorder: (draggedId: string, targetId: string) => void;
+  /** The draft order, by id. */
+  order: string[];
+  onChange: (order: string[]) => void;
 }) {
   const theme = useSection();
-  const [dragging, setDragging] = useState<string | null>(null);
+  const reduced = useReducedMotion();
   const rowsRef = useRef<Map<string, HTMLElement>>(new Map());
+  const orderRef = useRef(order);
+  orderRef.current = order;
+  /** The lifted copy: which row, where it is, and where it is settling to. */
+  const [lifted, setLifted] = useState<{
+    id: string; x: number; y: number; width: number; height: number;
+    settling?: { x: number; y: number };
+  } | null>(null);
+  const byId = new Map(categories.map(c => [c.id, c]));
 
-  /** Which row the pointer is currently over, by its live on-screen position. */
-  const rowAt = (clientY: number): string | null => {
-    for (const [id, el] of rowsRef.current) {
-      const rect = el.getBoundingClientRect();
-      if (clientY >= rect.top && clientY <= rect.bottom) return id;
+  /**
+   * Where the pointer would drop the row: past how many of the *other* rows'
+   * middles it is. That is the index `reorder` inserts at once the row is
+   * taken out, so it needs no correction for the row's own outline.
+   */
+  const indexAt = (y: number, draggedId: string): number => {
+    let to = 0;
+    for (const other of orderRef.current) {
+      if (other === draggedId) continue;
+      const rect = measure(rowsRef.current.get(other));
+      if (rect && y > rect.top + rect.height / 2) to += 1;
     }
-    return null;
+    return to;
   };
 
   const startDrag = (e: React.PointerEvent, id: string) => {
     e.preventDefault();
-    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-    setDragging(id);
+    const rect = measure(rowsRef.current.get(id));
+    if (!rect) return;
+    const start = pointerPoint(e);
+    const grab = { dx: start.x - rect.left, dy: start.y - rect.top };
+    setLifted({ id, x: rect.left, y: rect.top, width: rect.width, height: rect.height });
 
     const onMove = (me: PointerEvent) => {
-      const over = rowAt(me.clientY);
-      // Reordering as it passes is what makes the destination visible. The
-      // list is the preview.
-      if (over && over !== id) onReorder(id, over);
+      const p = pointerPoint(me);
+      setLifted(l => (l ? { ...l, x: p.x - grab.dx, y: p.y - grab.dy } : l));
+      const ids = orderRef.current;
+      const from = ids.indexOf(id);
+      const to = Math.max(0, Math.min(ids.length - 1, indexAt(p.y, id)));
+      if (from !== -1 && to !== from) onChange(reorder(ids, from, to));
     };
     const stop = () => {
-      setDragging(null);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', stop);
       window.removeEventListener('pointercancel', stop);
+      // Settle into the outline, wherever the list has put it.
+      const home = measure(rowsRef.current.get(id));
+      if (!home || reduced) { setLifted(null); return; }
+      setLifted(l => (l ? { ...l, settling: { x: home.left, y: home.top } } : l));
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', stop);
     window.addEventListener('pointercancel', stop);
   };
 
+  const liftedCategory = lifted ? byId.get(lifted.id) : undefined;
+
   return (
-    <div className="flex flex-col gap-[6px]">
-      {categories.map(category => {
-        const isDragging = dragging === category.id;
+    <div className="flex flex-col gap-[6px]" data-category-reorder>
+      {order.map(id => {
+        const category = byId.get(id);
+        if (!category) return null;
+        const isOrigin = lifted?.id === id;
         return (
           <motion.div
-            key={category.id}
+            key={id}
             layout
-            layoutId={`cat-${category.id}`}
-            transition={GLIDE}
+            transition={reduced ? { duration: 0 } : GLIDE}
             ref={el => {
-              if (el) rowsRef.current.set(category.id, el);
-              else rowsRef.current.delete(category.id);
+              if (el) rowsRef.current.set(id, el);
+              else rowsRef.current.delete(id);
             }}
-            data-cat-id={category.id}
+            data-cat-id={id}
             className="flex items-center gap-[10px] rounded-[11px] px-[10px] h-[52px] select-none"
-            animate={{
-              scale: isDragging ? 1.02 : 1,
-              zIndex: isDragging ? 2 : 1,
-            }}
             style={{
-              background: isDragging ? theme.soft : 'var(--app-surface)',
-              border: `1px solid ${isDragging ? theme.color : 'transparent'}`,
-              boxShadow: isDragging ? ELEVATION.mid : 'none',
-              position: 'relative',
+              // Where it came from, and where it will land: a dashed outline at
+              // low opacity, never a hole.
+              background: isOrigin ? 'transparent' : 'var(--app-surface)',
+              border: isOrigin ? `1.5px dashed ${theme.color}` : '1px solid transparent',
+              opacity: isOrigin ? 0.45 : 1,
               touchAction: 'none',
             }}
-            onPointerDown={e => startDrag(e, category.id)}
+            onPointerDown={e => startDrag(e, id)}
           >
             <GripVertical size={20} className="text-[var(--app-text-muted)] shrink-0 cursor-grab active:cursor-grabbing" />
             <span className="text-[var(--app-text)] text-[16px] font-semibold truncate">{category.name}</span>
@@ -585,6 +630,40 @@ function CategoryReorderList({
           </motion.div>
         );
       })}
+
+      {/* Portalled: a transformed ancestor (the section's entry animation, a
+          panel's layout glide) would make "fixed" relative to it instead of
+          the screen. The zoom is on <html>, so the body is still in it. */}
+      {lifted && liftedCategory && typeof document !== 'undefined' && createPortal(
+        <motion.div
+          aria-hidden
+          className="flex items-center gap-[10px] rounded-[11px] px-[10px] select-none pointer-events-none"
+          initial={false}
+          animate={{
+            left: lifted.settling?.x ?? lifted.x,
+            top: lifted.settling?.y ?? lifted.y,
+            scale: lifted.settling || reduced ? 1 : 1.04,
+            rotate: lifted.settling || reduced ? 0 : -1.5,
+          }}
+          transition={lifted.settling ? GLIDE : { duration: 0 }}
+          onAnimationComplete={() => { if (lifted.settling) setLifted(null); }}
+          style={{
+            position: 'fixed',
+            width: lifted.width,
+            height: lifted.height,
+            zIndex: 60,
+            opacity: 0.92,
+            background: theme.soft,
+            border: `1px solid ${theme.color}`,
+            boxShadow: ELEVATION.high,
+          }}
+          data-category-proxy
+        >
+          <GripVertical size={20} className="text-[var(--app-text-muted)] shrink-0" />
+          <span className="text-[var(--app-text)] text-[16px] font-semibold truncate">{liftedCategory.name}</span>
+        </motion.div>,
+        document.body,
+      )}
     </div>
   );
 }
