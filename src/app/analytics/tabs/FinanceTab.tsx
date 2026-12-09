@@ -4,9 +4,10 @@ import { ACCENT, DANGER, KpiCard, Panel, RankedRows, Screen, money } from '../An
 import { Button } from '../../ui';
 import { FinanceTable } from './FinanceTable';
 import type {
-  DataQualityIssue, DeadStockItem, FinanceRow, InventoryValue, QueueBand, SessionPerformance,
+  DataQualityIssue, DeadStockItem, FinanceRow, InventoryValue, QueueBand,
   StockoutStats, ThroughputStats, Totals, TurnoverStats,
 } from '../metrics';
+import type { TradingSession } from '../../types';
 
 /**
  * Finance — did this pay?
@@ -35,9 +36,12 @@ export interface FinanceTabProps {
   turnover: TurnoverStats;
   shrink: { waste: number; variance: number };
   dead: DeadStockItem[];
-  bySession: SessionPerformance[];
   /** One row per session, and the event that totals them (ADR-013). */
   financeRows: FinanceRow[];
+  /** Trading hours per row id, kept beside the rows so the tick is cheap. */
+  financeHours: Map<string, number>;
+  /** For naming the session an event's crossing ticket belongs to. */
+  sessions: TradingSession[];
   /** Opens the money ledger on the row's period. See `AnalyticsView`. */
   onPickFinanceRow?: (row: FinanceRow) => void;
   /**
@@ -61,8 +65,8 @@ const minutes = (ms: number | null) => (ms === null ? '—' : `${Math.round(ms /
 const pct = (n: number) => `${n.toFixed(1)}%`;
 
 export function FinanceTab({
-  issues, current, prior, tp, bands, stockouts, stock, turnover, shrink, dead, bySession,
-  financeRows, onPickFinanceRow, moneyHidden, tradingHours, sessionScoped,
+  issues, current, prior, tp, bands, stockouts, stock, turnover, shrink, dead,
+  financeRows, financeHours, sessions, onPickFinanceRow, moneyHidden, tradingHours, sessionScoped,
   onOpenInventory, onOpenCosts, onOpenExplainer,
 }: FinanceTabProps) {
   return (
@@ -129,6 +133,8 @@ export function FinanceTab({
       */}
       <FinanceTable
         rows={financeRows}
+        hours={financeHours}
+        sessions={sessions}
         moneyHidden={moneyHidden}
         onPickRow={onPickFinanceRow}
       />
@@ -285,19 +291,12 @@ export function FinanceTab({
         </Panel>
       </div>
 
-      {bySession.length > 1 && (
-        <Panel title="Sessions in scope" subtitle="What each session took for every hour it was open">
-          <RankedRows
-            rows={bySession.map(s => ({
-              label: s.name,
-              value: s.revenuePerHour ?? 0,
-              sub: `${money(s.totals.netRevenue)} over ${s.tradingHours.toFixed(1)}h · ${s.totals.orders} orders`,
-            }))}
-            format={n => `${money(n)}/h`}
-            emptyLabel="No sessions in this scope."
-          />
-        </Panel>
-      )}
+      {/*
+        The *Sessions in scope* panel that sat here is gone (1C-iv). Its one
+        figure the table lacked — revenue per trading hour — is a column now,
+        and it computed every session's totals a second time beside the table,
+        which is two functions answering one question (`OPEN.md`, closed).
+      */}
     </Screen>
   );
 }

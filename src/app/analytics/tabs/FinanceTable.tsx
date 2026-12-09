@@ -3,6 +3,7 @@ import { DANGER, GOOD, Panel, money } from '../AnalyticsUI';
 import { DataTable, type DataColumn } from '../DataTable';
 import { formatTicket } from '../../lib/sessions';
 import type { FinanceRow } from '../metrics';
+import type { TradingSession } from '../../types';
 
 /**
  * Finance, as a table — *did this pay, and when?*
@@ -24,6 +25,12 @@ const clock = (ms: number) =>
 const day = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
+/** `Sat 14` — the day a session traded, short enough to sit before a ticket. */
+export function sessionDay(ms: number): string {
+  const d = new Date(ms);
+  return `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${d.getDate()}`;
+}
+
 /**
  * What the crossing column says.
  *
@@ -31,13 +38,24 @@ const day = (ms: number) =>
  * happened yet*, *cannot happen*, *nothing to happen* and *no data to tell*
  * into one shrug — and the shop needs to act differently on each.
  */
-export function crossingLabel(row: FinanceRow): string {
+export function crossingLabel(
+  row: FinanceRow,
+  /** When a session started, by id — given, an event row names the day. */
+  sessionStart?: (sessionId: string) => number | undefined,
+): string {
   const { crossing } = row;
   if (crossing.order) {
     const ticket = crossing.order.sessionTicket !== undefined
       ? formatTicket(crossing.order.sessionTicket)
       : crossing.order.number;
-    return `#${ticket} · ${clock(crossing.order.at)}`;
+    // An event's crossing is a ticket in one of several sessions, and every
+    // session's tickets start again at 1 — so `#27` alone names a ticket on
+    // each day of the market. A session row needs no prefix: it is its day.
+    const started = row.kind === 'event' && crossing.order.sessionId && sessionStart
+      ? sessionStart(crossing.order.sessionId)
+      : undefined;
+    const prefix = started !== undefined ? `${sessionDay(started)} · ` : '';
+    return `${prefix}#${ticket} · ${clock(crossing.order.at)}`;
   }
   if (crossing.blocked === undefined) return '—';
   // `notYet` is the live case and is the one worth a number: how much more has
@@ -62,12 +80,20 @@ export function crossingCaveat(row: FinanceRow): string | null {
 }
 
 export function FinanceTable({
-  rows, moneyHidden, onPickRow,
+  rows, hours, sessions, moneyHidden, onPickRow,
 }: {
   rows: FinanceRow[];
+  /** Trading hours per row id. Absent for a row with no session clock. */
+  hours: Map<string, number>;
+  sessions: TradingSession[];
   moneyHidden: boolean;
   onPickRow?: (row: FinanceRow) => void;
 }) {
+  const startOf = useMemo(() => {
+    const byId = new Map(sessions.map(s => [s.id, s.startedAt]));
+    return (id: string) => byId.get(id);
+  }, [sessions]);
+
   const columns = useMemo((): DataColumn<FinanceRow>[] => [
     { id: 'sales', label: 'Sales', value: r => r.totals.gross, format: v => money(Number(v)), money: true },
     {
@@ -122,6 +148,23 @@ export function FinanceTable({
       tone: r => (r.netMarginPct !== null && r.netMarginPct < 0 ? DANGER : undefined),
     },
     {
+      id: 'perhour',
+      label: 'Revenue / hour',
+      // From the session clock, pauses taken off: a quiet hour at a market is
+      // still an hour of paying for the pitch. Null for the unassigned row,
+      // whose orders had no session and so no clock.
+      value: r => {
+        const h = hours.get(r.id);
+        return h !== undefined && h > 0 ? r.totals.netRevenue / h : null;
+      },
+      format: v => money(Number(v)),
+      money: true,
+      detail: r => {
+        const h = hours.get(r.id);
+        return h !== undefined && h > 0 ? `over ${h.toFixed(1)} h` : null;
+      },
+    },
+    {
       id: 'breakeven',
       label: 'Break-even',
       value: r => r.breakEven.revenue,
@@ -134,14 +177,14 @@ export function FinanceTable({
       label: 'Passed B/E at',
       // A ticket number and a clock time do not sort as a quantity, and sorting
       // by the moment a day paid for itself across unrelated days means nothing.
-      value: r => crossingLabel(r),
+      value: r => crossingLabel(r, startOf),
       align: 'left',
       sortable: false,
       money: true,
       detail: crossingCaveat,
       tone: r => (r.crossing.order ? GOOD : undefined),
     },
-  ], []);
+  ], [hours, startOf]);
 
   /*
    * No `defaultSort`. The rows arrive newest first, which is the order a market

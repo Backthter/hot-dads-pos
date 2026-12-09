@@ -30,6 +30,7 @@ import {
   type Condition, type Group, type Operator,
 } from './src/app/analytics/filters';
 import { chargeDetail, kindLabel } from './src/app/analytics/MoneyLedger';
+import { crossingLabel, sessionDay } from './src/app/analytics/tabs/FinanceTable';
 import { presetGroup, undoPartner, visibleStockRows } from './src/app/analytics/StockHistory';
 import { buildDemoSnapshot } from './demo/data';
 import type { DataColumn } from './src/app/analytics/DataTable';
@@ -607,7 +608,6 @@ const finRows = financeRows({
   costs: finCosts,
   menuItems: [burger, drink],
   mix: null,
-  now: T + 100 * HOUR,
 });
 
 check('a row per session, and one for the market', finRows.map(r => r.id), ['sat', 'sun', 'mkt']);
@@ -659,7 +659,6 @@ const uncostedRows = financeRows({
   costs: [cost({ id: 'f-sat', amount: 400, basis: 'per-session', sessionId: 'sat' })],
   menuItems: [burger],
   mix: null,
-  now: T + 100 * HOUR,
 });
 check('no costed sale, no profit figure', uncostedRows[0].netProfit, null);
 check('and no margin either', uncostedRows[0].netMarginPct, null);
@@ -674,7 +673,6 @@ const looseRows = financeRows({
   menuItems: [burger],
   mix: null,
   includeUnassigned: true,
-  now: T + 100 * HOUR,
 });
 check('orders in no session get their own row', looseRows.map(r => r.id), ['sat', 'unassigned']);
 check('and are not swept into the session', looseRows[0].totals.orders, 3);
@@ -684,7 +682,7 @@ check('the loose row carries its own takings', looseRows[1].totals.netRevenue, 5
 check('and are absent when not asked for',
   financeRows({
     sessions: [satSession], orders: [...finOrders.slice(0, 3), crossTicket(9, { id: 'loose', sessionId: undefined })],
-    costs: finCosts, menuItems: [burger], mix: null, now: T + 100 * HOUR,
+    costs: finCosts, menuItems: [burger], mix: null,
   }).length, 1);
 
 /* ---------------------------------------- what a table shows, and hides */
@@ -1881,7 +1879,6 @@ check('and marks it as the market’s, not the day’s',
 const ledFinance = financeRows({
   sessions: [ledSession], event: { id: 'mkt', name: 'Winter Market', sessions: [ledSession] },
   orders: ledOrders, costs: ledCosts, menuItems: [burger, drink], mix: null,
-  now: T + 100 * HOUR,
 });
 check('while Finance holds it out of the day’s costs',
   ledFinance[0].operatingCosts, 1200);
@@ -2279,6 +2276,50 @@ const demoReversed = demoForStock.stockMovements.filter(m => m.reversed).length;
 check('demo: the reversed pair exists', demoReversed, 2);
 check('  and is hidden from History · Stock by default',
   visibleStockRows(demoForStock.stockMovements, false).some(m => m.reversed), false);
+
+/* ------------------------------------------------- finance, after 1C-iv */
+// D8: the market crosses at ticket 5, which was rung up on Sunday. Every
+// session's tickets start at 1, so "#…" alone names a ticket on each day; the
+// event row has to say which day. The session row is its own day already.
+const startOfFin = (id: string) => [satSession, sunSession].find(s => s.id === id)?.startedAt;
+check('the market crossing names its session',
+  crossingLabel(market, startOfFin).startsWith(`${sessionDay(sunSession.startedAt)} · #`), true);
+check('  the wrong answer starts at the ticket', crossingLabel(market, startOfFin).startsWith('#'), false);
+check('a session row needs no day', crossingLabel(sat, startOfFin).startsWith('#'), true);
+check('the crossing carries its session', market.crossing.order?.sessionId, 'sun');
+
+// D7: `financeRows` no longer takes `now`. The demo dataset's rows were
+// fingerprinted before the parameter was removed — every grouped event, then a
+// date scope with the unassigned row — and must come out identical: 20 rows,
+// 22,379 characters of JSON, djb2 2462378797. The demo is anchored to local
+// midnight, so this fingerprint is only stable in the zone it was taken in
+// (UTC+5); elsewhere it reports the mismatch and the row count still holds.
+{
+  const NOW = new Date(2026, 11, 9, 15, 0, 0).getTime();
+  const d = buildDemoSnapshot({ now: NOW });
+  const all = { start: 0, end: Number.MAX_SAFE_INTEGER, label: 'All' };
+  const demoMix = salesMix(itemPerformance(d.orders, d.menuItems, all), d.menuItems, d.categories);
+  const grouped = eventGroups(d.tradingEvents, d.tradingSessions).filter(g => g.grouped);
+  const rows = grouped
+    .flatMap(g => financeRows({
+      sessions: g.sessions, event: { id: g.id, name: g.name, sessions: g.sessions },
+      orders: d.orders, costs: d.costEntries, menuItems: d.menuItems, mix: demoMix,
+    }))
+    .concat(financeRows({
+      sessions: d.tradingSessions, orders: d.orders, costs: d.costEntries,
+      menuItems: d.menuItems, mix: demoMix, includeUnassigned: true,
+    }))
+    // The crossing gained `sessionId` in the same phase (D8). It is new
+    // information, not a changed figure, so it is taken out before comparing.
+    .map(r => (r.crossing.order
+      ? { ...r, crossing: { ...r.crossing, order: (({ sessionId, ...rest }) => rest)(r.crossing.order) } }
+      : r));
+  const json = JSON.stringify(rows);
+  let hash = 5381;
+  for (let i = 0; i < json.length; i += 1) hash = ((hash * 33) ^ json.charCodeAt(i)) >>> 0;
+  check('demo finance rows: count unchanged by D7', rows.length, 20);
+  check('  identical to before D7', [json.length, hash], [22379, 2462378797]);
+}
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);

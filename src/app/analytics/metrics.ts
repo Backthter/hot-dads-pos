@@ -1664,6 +1664,12 @@ export interface BreakEvenCrossing {
     number: string;
     /** The kitchen's number within its session, when it has one. */
     sessionTicket?: number;
+    /**
+     * The session the ticket belongs to. An event row's crossing is a ticket in
+     * one of several sessions, and `#27` alone does not say which day paid for
+     * the market (1C-iv).
+     */
+    sessionId?: string;
     at: number;
   } | null;
   /** Contribution banked by the end of that ticket. Null when not crossed. */
@@ -1784,6 +1790,7 @@ export function breakEvenCrossing(
         id: order.id,
         number: order.orderNumber,
         ...(order.sessionTicket !== undefined ? { sessionTicket: order.sessionTicket } : {}),
+        ...(order.sessionId !== undefined ? { sessionId: order.sessionId } : {}),
         at: order.timestamp,
       };
       contributionAt = running;
@@ -1883,9 +1890,8 @@ export function financeRows(input: {
   mix: SalesMixEntry[] | null;
   /** True on a date scope, where orders outside any session get their own row. */
   includeUnassigned?: boolean;
-  now: number;
 }): FinanceRow[] {
-  const { sessions, event, orders, costs, menuItems, mix, now } = input;
+  const { sessions, event, orders, costs, menuItems, mix } = input;
 
   const build = (
     id: string,
@@ -1972,12 +1978,12 @@ export function financeRows(input: {
     ));
   }
 
-  // `now` is taken and unused on purpose: every figure above is a fact about a
-  // period that has already been fixed by the scope, and a finance row that
-  // moved with the clock would put ADR-009's tick back into the memo wall. It
-  // stays in the signature so a later column that genuinely needs it — a live
-  // session's elapsed hours — does not have to change every call site.
-  void now;
+  // No `now`, on purpose (1C-iv, following `moneyLedger`). Every figure above
+  // is a fact about a period the scope has already fixed, and a row that moved
+  // with the clock would put ADR-009's tick back into the memo wall. The one
+  // column that does move — revenue per trading hour, while a session is live —
+  // takes its hours from `AnalyticsView` beside the rows, not through them, so
+  // the tick recomputes a division and not a break-even crossing per row.
   return rows;
 }
 

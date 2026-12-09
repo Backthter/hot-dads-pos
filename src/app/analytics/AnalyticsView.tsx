@@ -24,10 +24,10 @@ import {
   attachmentPairs, breakEven, businessRows, breakEvenByItem, costSummary,
   dataQuality, financeRows, inventoryRows, itemMargins, moneyLedger, stockPurchasesValue,
   deadStock, foodCost, inventoryTurnover, inventoryValue,
-  itemPerformance, popularityTrend, queueBands, salesMix, sessionPerformance, shrinkageValue,
+  itemPerformance, popularityTrend, queueBands, salesMix, shrinkageValue,
   stockoutStats, throughput, totalsFor, tradingHours, voidStats,
 } from './metrics';
-import { eventGroups } from '../lib/sessions';
+import { eventGroups, sessionTradingHours } from '../lib/sessions';
 import type { CostScope, DateRange, FinanceRow } from './metrics';
 import type {
   Category, CostAppliesTo, CostBasis, CostEntry, InventorySnapshot, MenuItem,
@@ -270,10 +270,6 @@ export function AnalyticsView(props: AnalyticsViewProps) {
     [scopedOrders, stockItems, assignments, menuItems, range, food]);
 
   const groups = useMemo(() => eventGroups(events, sessions), [events, sessions]);
-  // Carries a trading-hours figure taken from the session clock, which runs
-  // while a session is live.
-  const bySession = useMemo(
-    () => sessionPerformance(orders, scopedSessions, now), [orders, scopedSessions, now]);
 
   /**
    * Counting stock bought before the period started.
@@ -380,12 +376,40 @@ export function AnalyticsView(props: AnalyticsViewProps) {
       menuItems,
       mix,
       includeUnassigned: !resolved.sessionScoped,
-      now,
     });
   }, [
     scopedSessions, scopedOrders, scopedEntries, menuItems, mix, containingEvent,
-    groups, resolved.scope, resolved.sessionScoped, now,
+    groups, resolved.scope, resolved.sessionScoped,
   ]);
+
+  /**
+   * Trading hours per Finance row, for its *Revenue / hour* column.
+   *
+   * Kept beside the rows rather than inside them. A live session's hours grow
+   * with the clock, and folding them into `financeRows` would rebuild every
+   * row's break-even crossing on each tick to change one division (ADR-009,
+   * `OPEN.md`'s *takes now, does not use it*). This is a handful of
+   * subtractions, so taking the tick is cheap.
+   *
+   * An event row's hours are its members'. The unassigned row has none: those
+   * orders belong to no session, so there is no clock to divide by.
+   */
+  const financeHours = useMemo(() => {
+    const hours = new Map<string, number>();
+    const byId = new Map(sessions.map(s => [s.id, s]));
+    for (const row of financeTableRows) {
+      if (row.kind === 'session') {
+        const session = byId.get(row.id);
+        if (session) hours.set(row.id, sessionTradingHours(session, now));
+      } else if (row.kind === 'event') {
+        const group = groups.find(g => g.id === row.id);
+        if (group) {
+          hours.set(row.id, group.sessions.reduce((sum, s) => sum + sessionTradingHours(s, now), 0));
+        }
+      }
+    }
+    return hours;
+  }, [financeTableRows, sessions, groups, now]);
   /* ----------------------------------------------------- History · Money */
 
   /**
@@ -652,8 +676,9 @@ export function AnalyticsView(props: AnalyticsViewProps) {
                 turnover={turnover}
                 shrink={shrink}
                 dead={dead}
-                bySession={bySession}
                 financeRows={financeTableRows}
+                financeHours={financeHours}
+                sessions={sessions}
                 onPickFinanceRow={openMoneyFor}
                 moneyHidden={lock.moneyHidden}
                 tradingHours={resolved.tradingHours}
