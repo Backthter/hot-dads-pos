@@ -5,6 +5,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -779,8 +780,11 @@ function TicketMenuOverlay({
               e.stopPropagation();
               if (!disabled) onPick(action);
             }}
-            className="absolute flex items-center justify-center gap-[8px] rounded-full select-none"
+            // Bloom in the action's own colour (Phase 7, D3); lit by hover, and
+            // by `data-armed` while a drag is held over it.
+            className="bloom absolute flex items-center justify-center gap-[8px] rounded-full select-none"
             style={{
+              ...({ '--bloom': tint } as CSSProperties),
               left: pos.x - pos.w / 2,
               top: pos.y - pos.h / 2,
               width: pos.w,
@@ -855,8 +859,9 @@ function TicketMenuOverlay({
             e.stopPropagation();
             onVoid();
           }}
-          className="absolute flex items-center justify-center rounded-full select-none"
+          className="bloom absolute flex items-center justify-center rounded-full select-none"
           style={{
+            ...({ '--bloom': DENIED_COLOR } as CSSProperties),
             left: voidRect.left,
             top: voidRect.top,
             width: voidRect.width,

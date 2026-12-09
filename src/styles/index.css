@@ -202,6 +202,53 @@ html.look-darker:not(.light) {
   --sidebar-bg: #131316;
 }
 
+/* Bloom (Phase 7, D3–D5; ADR-043): a soft glow beneath a control, in its own
+   colour, when it is touched. It replaced the navbar gradient as where a
+   section's warmth goes.
+
+   Only on controls that commit something — primary and section buttons, nav
+   tabs, the menu tiles, the pay buttons, the ticket action targets. Rows, list
+   items and toggles never get it: the glow means "this does something", and on
+   everything it would mean nothing.
+
+   The colour is `--bloom`, set by the control (amber for a primary button, the
+   tone for a toned tab), else the section's `--sec`. Mixed in oklch: through
+   sRGB an accent goes grey on its way to transparent.
+
+   `isolation` gives the control its own stacking context, so the glow (z -1)
+   paints above the control's own background and the page behind it, and below
+   its label. Both looks: bloom is behaviour, not palette (D5). */
+.bloom { isolation: isolate; }
+.bloom::before {
+  content: '';
+  position: absolute;
+  inset: -40% -20%;
+  border-radius: inherit;
+  background: radial-gradient(
+    60% 120% at 50% 100%,
+    color-mix(in oklch, var(--bloom, var(--sec, #fe9a00)) 34%, transparent) 0%,
+    transparent 70%
+  );
+  opacity: 0;
+  filter: blur(14px);
+  transform: translateY(6px) scale(0.9);
+  transition: opacity 180ms ease, transform 220ms cubic-bezier(.2, .8, .25, 1);
+  pointer-events: none;
+  z-index: -1;
+}
+.bloom:hover::before { opacity: .55; transform: translateY(0) scale(1); }
+/* A ticket action target is "pressed" while a drag is held over it. */
+.bloom:active::before,
+.bloom[data-armed='true']::before { opacity: .85; transform: translateY(2px) scale(.97); }
+.bloom:disabled::before { opacity: 0; }
+/* Reduced motion: the glow still lights; it just does not move (D4). */
+@media (prefers-reduced-motion: reduce) {
+  .bloom::before,
+  .bloom:hover::before,
+  .bloom:active::before,
+  .bloom[data-armed='true']::before { transform: none; transition: opacity 180ms ease; }
+}
+
 .light {
   --app-bg: #fafafa;
   --app-surface: #e4e4e7;

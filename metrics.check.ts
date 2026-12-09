@@ -59,6 +59,7 @@ import { readFileSync } from 'node:fs';
 import {
   DEFAULT_LOOK, LOOK_CLASS, contrastRatio, parseLook, readableOn,
 } from './src/app/ui/tokens';
+import { LIFT } from './src/app/ui/motion';
 import { buildSalesReportWorkbook, buildSummaryWorkbook } from './src/app/analytics/workbook';
 import { RUPEE_FORMAT, salesReportSheets, type SalesReportInput } from './src/app/analytics/salesReport';
 import { takeOffRefusal } from './src/app/inventory/ItemSheet';
@@ -3387,6 +3388,25 @@ console.log('\nIdle cutoff');
   // The wrong answer: an unrecognised row switching the shop's look.
   check('  an unknown row ("Darker", "blue") → leave the default',
     [parseLook('Darker'), parseLook('blue')], [null, null]);
+
+  // Lift (D4): rest 0, hover −2 px, press +1 px.
+  check('lift: hover rises 2 px', LIFT.hover.y, -2);
+  // The wrong answer is a press that only rises (y ≤ 0): it never feels pressed.
+  check('  press sinks 1 px below rest, not above it', [LIFT.press.y, LIFT.press.y > 0], [1, true]);
+  // Spring in, fast out: in is a spring, out a 0.09 s tween.
+  check('  in is a spring, out is quick', [LIFT.hover.transition.type, LIFT.out.duration], ['spring', 0.09]);
+  // Bloom (D3–D5), as the stylesheet has it.
+  const bloomAt = css.indexOf('.bloom::before {');
+  const bloomRule = css.slice(bloomAt, css.indexOf('}', bloomAt));
+  check('bloom: mixed in oklch, not sRGB', bloomRule.includes('color-mix(in oklch'), true);
+  check('  hidden at rest', /opacity:\s*0;/.test(bloomRule), true);
+  // Reduced motion: the glow's opacity still transitions; its transform is gone.
+  const reducedAt = css.indexOf('@media (prefers-reduced-motion: reduce)', bloomAt);
+  const reducedRule = css.slice(reducedAt, css.indexOf('}', css.indexOf('{', reducedAt) + 1) + 1);
+  check('  reduced motion: transform none, opacity still fades',
+    [reducedRule.includes('transform: none'), reducedRule.includes('transition: opacity')], [true, true]);
+  // D5: behaviour, not palette — the rule is not inside the Darker block.
+  check('  in both looks: not scoped to the Darker class', bloomRule.includes(LOOK_CLASS), false);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
