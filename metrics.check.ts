@@ -8,7 +8,7 @@
 import {
   BREAK_EVEN_BLOCKED, attachmentPairs, breakEven, breakEvenByItem, breakEvenCrossing, costSummary,
   accumulate, deadStock, financeRows, isReceipt, moneyLedger, perUnitChargeOf,
-  foodCost, inventoryTurnover, itemMargins, itemPerformance, ledgerLevelsAt, queueBands,
+  foodCost, inventoryRows, inventoryTurnover, itemMargins, itemPerformance, ledgerLevelsAt, queueBands,
   receiptValue, resolveCosts, resolveEntryAmount, resolveRange, salesMix, shrinkageValue,
   stockPurchasesValue, stockoutStats, totalsFor, voidStats,
 } from './src/app/analytics/metrics';
@@ -2075,6 +2075,111 @@ check('a session says sales', kindLabel(moneyRows.rows[5]), 'Sales');
 check('a rate says what it was taken from',
   chargeDetail(moneyRows.rows[3]), '18% of Rs 1,000 taken');
 check('a flat fee explains nothing', chargeDetail(moneyRows.rows[1]), null);
+
+/* ===================================================== Phase 1C-iv · things */
+
+/* --------------------------------------------------- the inventory table */
+// One patty line worked through by hand. Levels in brackets are `resulting`.
+//
+//   T+1h      added   +50  [50]   a real delivery
+//   T+2h      added   +30  [80]   undone — reversed
+//   T+2h+1m   reversal −30 [50]   reversed, points at the delivery
+//   T+3h      sold     −5  [45]
+//   T+4h      sold     −5  [40]
+//   T+5h      sold    −10  [30]
+//   T+5h+10m  returned +2  [32]   a void put two back
+//   T+6h      waste    −3  [29]
+//   T+7h      stocktake −4 [25]   counted 25 against 29
+//   T+8h      stocktake +1 [26]   undone — reversed
+//   T+8h+1m   reversal −1  [25]   reversed
+//
+// used   = 5 + 5 + 10 − 2 = 18    (the returned two were never eaten)
+// bought = 50                     (not 80: the undone delivery was never bought)
+// waste  = 3
+// count variance = −4             (not −3: the undone count found nothing)
+// on hand at T+50h = 25, value 25 × 100 = 2,500
+//
+// consumptionRate reads sold and waste only: 5 + 5 + 10 + 3 = 23 units over
+// the distinct hours {3, 4, 5, 6} = 4, so 5.75 an hour, from 4 samples —
+// reliable (≥ 3 hours, ≥ 2 samples). Hours left = 25 ÷ 5.75 = 4.3478.
+const sl = (
+  id: string, at: number, reason: StockMovement['reason'], delta: number, resulting: number,
+  over: Partial<StockMovement> = {},
+): StockMovement => ({ id, stockItemId: 'pat', delta, resulting, reason, timestamp: at, ...over });
+const invLedger: StockMovement[] = [
+  sl('i1', T + HOUR, 'added', 50, 50),
+  sl('i2', T + 2 * HOUR, 'added', 30, 80, { reversed: true }),
+  sl('i3', T + 2 * HOUR + 60_000, 'reversal', -30, 50, { reversed: true, referenceType: 'movement', referenceId: 'i2' }),
+  sl('i4', T + 3 * HOUR, 'sold', -5, 45),
+  sl('i5', T + 4 * HOUR, 'sold', -5, 40),
+  sl('i6', T + 5 * HOUR, 'sold', -10, 30),
+  sl('i7', T + 5 * HOUR + 600_000, 'returned', 2, 32),
+  sl('i8', T + 6 * HOUR, 'waste', -3, 29),
+  sl('i9', T + 7 * HOUR, 'stocktake', -4, 25),
+  sl('i10', T + 8 * HOUR, 'stocktake', 1, 26, { reversed: true }),
+  sl('i11', T + 8 * HOUR + 60_000, 'reversal', -1, 25, { reversed: true, referenceType: 'movement', referenceId: 'i10' }),
+  // Cheese: ten in, ten sold in a single hour. Out, and one sample is no rate.
+  sl('c1', T + HOUR, 'added', 10, 10, { stockItemId: 'chz' }),
+  sl('c2', T + 3 * HOUR, 'sold', -10, 0, { stockItemId: 'chz' }),
+];
+const invShelf: StockItem[] = [
+  // `quantity` deliberately disagrees with the ledger: the level is read at
+  // `asOf`, not off the item.
+  { id: 'pat', name: 'Patty', quantity: 99, unit: 'pcs', lowStockThreshold: 10, costPerUnit: 100 },
+  { id: 'chz', name: 'Cheese', quantity: 0, unit: 'pcs', lowStockThreshold: 5, costPerUnit: 20 },
+  // No ledger and no cost: on hand is the item's own quantity, value unknown.
+  { id: 'nap', name: 'Napkins', quantity: 40, unit: 'pcs', lowStockThreshold: 0, costPerUnit: 0 },
+];
+const served = (id: string, hours: number, endAt: number): TradingSession => ({
+  id, name: id, status: 'ended', startedAt: endAt - hours * HOUR, endedAt: endAt,
+  ticketCounter: 0, pausedMs: 0,
+});
+const invRange = { start: T, end: T + 100 * HOUR, label: 'r' };
+const invAsOf = T + 50 * HOUR;
+const twoPast = [served('a', 2, T + 10 * HOUR), served('b', 4, T + 20 * HOUR)];
+// A third session that ends *after* asOf is not a past session yet.
+const later = served('late', 5, T + 60 * HOUR);
+const threePast = [...twoPast, served('c', 5, T + 30 * HOUR)];
+const invRowsAt = (sessions: TradingSession[], asOf = invAsOf, shelf = invShelf) =>
+  inventoryRows({ stockItems: shelf, movements: invLedger, sessions, range: invRange, asOf });
+const inv2 = invRowsAt([...twoPast, later]);
+const patty2 = inv2.find(r => r.item.id === 'pat')!;
+check('inventory: used is net of what came back', patty2.used, 18);
+check('inventory: an undone delivery was not bought', patty2.bought, 50);
+check('  the wrong answer would be 80', patty2.bought === 80, false);
+check('inventory: waste', patty2.waste, 3);
+check('inventory: an undone count is not variance', patty2.countVariance, -4);
+check('  the wrong answer would be −3', patty2.countVariance === -3, false);
+check('inventory: on hand is the level at asOf', patty2.onHand, 25);
+check('inventory: value at cost', patty2.value, 2500);
+// Two past sessions (the late one has not ended by asOf): no usual service yet.
+check('inventory: 2 past sessions give hours', patty2.cover?.kind, 'hours');
+check('  25 ÷ 5.75 trading hours', patty2.cover?.value ?? null, 4.3478);
+// Three past: 2h, 4h, 5h, median 4. 4.3478 ÷ 4 = 1.0870 services.
+const patty3 = invRowsAt(threePast).find(r => r.item.id === 'pat')!;
+check('inventory: 3 past sessions give services', patty3.cover?.kind, 'services');
+check('  4.3478 hours ÷ a median service of 4', patty3.cover?.value ?? null, 1.087);
+// The wrong answer is days: 4.3478 ÷ 24 = 0.18. No branch returns a calendar.
+check('inventory: cover is never in days',
+  [...inv2, ...invRowsAt(threePast)].every(r => r.cover === null
+    || ((r.cover.kind === 'hours' || r.cover.kind === 'services')
+      && !near(r.cover.value, 4.3478 / 24, 0.001))),
+  true);
+const cheese2 = inv2.find(r => r.item.id === 'chz')!;
+check('inventory: one sale is not a rate', cheese2.cover, null);
+check('inventory: nothing left is out', cheese2.status, 'out');
+check('inventory: nothing counted is unknown, not 0', cheese2.countVariance, null);
+const napkins2 = inv2.find(r => r.item.id === 'nap')!;
+check('inventory: an uncosted item has no value', napkins2.value, null);
+check('  never Rs 0', napkins2.value === 0, false);
+check('inventory: no ledger reads the shelf', napkins2.onHand, 40);
+check('inventory: above its threshold is ok', patty2.status, 'ok');
+// Threshold 30 against 25 on hand.
+check('inventory: at or under the threshold is low',
+  invRowsAt(twoPast, invAsOf, [{ ...invShelf[0], lowStockThreshold: 30 }])[0].status, 'low');
+// Half past five, after the return and before the waste: [32], not today's 25.
+check('inventory: an earlier asOf reads an earlier level',
+  invRowsAt(twoPast, T + 5 * HOUR + 30 * 60_000)[0].onHand, 32);
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);

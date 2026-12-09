@@ -1,4 +1,6 @@
-import { effectiveMovements, resolveDealComponent, unitCostFor } from '../lib/inventory';
+import {
+  consumptionRate, effectiveMovements, isLowStock, resolveDealComponent, unitCostFor,
+} from '../lib/inventory';
 import {
   costsForEvent, ordersForSession, ordersForSessions, sessionTradingHours,
 } from '../lib/sessions';
@@ -866,6 +868,138 @@ export function shrinkageValue(
     if (m.reason === 'stocktake') variance += value;
   }
   return { waste, variance };
+}
+
+/* ------------------------------------------------------- the inventory table */
+
+/**
+ * How long what is on the shelf will last, in the unit this business trades in.
+ *
+ * `services` is the figure the table wants: trading hours left divided by how
+ * long a service usually runs. `hours` is the honest fallback while there are
+ * too few past sessions for "a usual service" to mean anything. There is no
+ * `days` kind on purpose (ADR-027) — see `inventoryRows`.
+ */
+export type Cover = { kind: 'services' | 'hours'; value: number } | null;
+
+export interface InventoryRow {
+  item: StockItem;
+  /** The level at `asOf`, in base units. */
+  onHand: number;
+  /** `onHand` at today's cost per unit. Null when the item has no cost (invariant 2). */
+  value: number | null;
+  /** Base units that left through sales in the range, net of what voids and edits put back. */
+  used: number;
+  /** Base units received in the range. */
+  bought: number;
+  /** Base units thrown away or emptied at the end of a market in the range. */
+  waste: number;
+  /** Sum of the counts' deltas in the range. Null when nothing was counted (ADR-028). */
+  countVariance: number | null;
+  cover: Cover;
+  /** The item's own low-stock threshold, as set on the shelf. */
+  reorderAt: number;
+  status: 'out' | 'low' | 'ok';
+}
+
+/** Fewer past sessions than this and "a usual service" is not a length yet. */
+const MIN_SESSIONS_FOR_SERVICES = 3;
+
+/**
+ * One row per stock item: what is there, what it did in the range, and how long
+ * it will last.
+ *
+ * **`asOf` is passed, not read.** The caller computes `min(range.end, now)` once
+ * per scope, so a scope that ended last week asks the ledger about last week
+ * and a live scope asks about now — and the memo wall does not rebuild the
+ * table on every clock tick to get the same answer (ADR-009).
+ *
+ * **Cover is in services, not days** (ADR-027). This business trades event days
+ * with dead fortnights between them, and `consumptionRate` already measures use
+ * per *trading* hour for that reason. Dividing the hours that leaves by a
+ * calendar day would answer a question nobody asks; dividing it by the median
+ * length of a past service answers "how many more markets will this see me
+ * through". The median rather than the mean, because one eleven-hour festival
+ * would otherwise make every ordinary Saturday look short. With fewer than
+ * three past sessions there is no usual service to divide by, so the figure is
+ * given in trading hours and says so. Unreliable consumption is `null` — a
+ * projection taken from two sales is a guess wearing a number.
+ *
+ * **Economics read effective rows; the level reads every row** (convention 6).
+ * `used`, `bought`, `waste` and `countVariance` skip anything marked
+ * `reversed`, so an undone delivery was never bought and an undone count found
+ * nothing. `onHand` comes from `ledgerLevelsAt`, which must not filter.
+ */
+export function inventoryRows(input: {
+  stockItems: StockItem[];
+  movements: StockMovement[];
+  /** Every session. Only those that ended at or before `asOf` set the usual length. */
+  sessions: TradingSession[];
+  range: DateRange;
+  asOf: number;
+}): InventoryRow[] {
+  const { stockItems, movements, sessions, range, asOf } = input;
+  const levels = ledgerLevelsAt(movements, asOf);
+
+  const pastHours = sessions
+    .filter(s => s.endedAt !== undefined && s.endedAt <= asOf)
+    .map(s => sessionTradingHours(s, asOf))
+    .filter(h => h > 0);
+  // The same `median` the queue figures use: the middle service, not the mean.
+  const usualService = pastHours.length >= MIN_SESSIONS_FOR_SERVICES ? median(pastHours) : null;
+
+  const effective = effectiveMovements(movements)
+    .filter(m => m.timestamp >= range.start && m.timestamp < range.end);
+
+  return stockItems.map(item => {
+    const own = effective.filter(m => m.stockItemId === item.id);
+    // An item with no ledger at all is only on the shelf as `quantity` says.
+    const onHand = levels.get(item.id) ?? item.quantity;
+
+    // A void or an edit puts stock back as `returned`, so the net of the two is
+    // what customers actually took away.
+    const used = -own
+      .filter(m => m.reason === 'sold' || m.reason === 'returned')
+      .reduce((sum, m) => sum + m.delta, 0);
+    const bought = own.filter(isReceipt).reduce((sum, m) => sum + m.delta, 0);
+    const waste = -own
+      .filter(m => (m.reason === 'waste' || m.reason === 'drained') && m.delta < 0)
+      .reduce((sum, m) => sum + m.delta, 0);
+    // Each count already wrote *counted − expected* as its delta, so the sum of
+    // them is the variance and nothing more elaborate is needed (ADR-028).
+    const counts = own.filter(m => m.reason === 'stocktake');
+    const countVariance = counts.length === 0
+      ? null
+      : counts.reduce((sum, m) => sum + m.delta, 0);
+
+    const rate = consumptionRate(movements, item.id, undefined, asOf);
+    let cover: Cover = null;
+    if (rate.reliable && rate.perHour > 0) {
+      const hoursLeft = Math.max(0, onHand) / rate.perHour;
+      cover = usualService !== null && usualService > 0
+        ? { kind: 'services', value: hoursLeft / usualService }
+        : { kind: 'hours', value: hoursLeft };
+    }
+
+    const status: InventoryRow['status'] = onHand <= 0
+      ? 'out'
+      : isLowStock({ ...item, quantity: onHand }) ? 'low' : 'ok';
+
+    return {
+      item,
+      onHand,
+      // Uncosted is unknown, not worthless — `inventoryValue` still counts it
+      // as zero for its total, and says how many it did that to.
+      value: item.costPerUnit > 0 ? Math.max(0, onHand) * item.costPerUnit : null,
+      used,
+      bought,
+      waste,
+      countVariance,
+      cover,
+      reorderAt: item.lowStockThreshold,
+      status,
+    };
+  });
 }
 
 /* ------------------------------------------------------------- sessions */
