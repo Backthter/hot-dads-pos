@@ -26,15 +26,14 @@ export interface SettingsScreenProps {
    *  refuse to be set below it. */
   grillOnBoard: number;
   onWipe: (scope: WipeScope) => Promise<void>;
-  onOtherBoard: () => void;
 }
 
 export function SettingsScreen({
-  menu, settings, stock, grillOnBoard, onWipe, onOtherBoard, onAssignStock,
+  menu, settings, stock, grillOnBoard, onWipe, onAssignStock,
 }: SettingsScreenProps) {
   return (
 
-  <ScreenShell section="settings" onOtherBoard={onOtherBoard}>
+  <ScreenShell section="settings">
     <SettingsView
       categories={menu.state.categories}
       menuItems={menu.state.menuItems}

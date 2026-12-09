@@ -209,12 +209,6 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
   // just backed out of.
   const handleAssignTargetTaken = useCallback(() => setAssignTarget(null), []);
 
-  const handleOrdersNavigation = useCallback(() => {
-    // From Order Mode, the other board is All Orders. From anywhere else it is
-    // Order Mode — one control, two destinations, never both on screen.
-    navigateTo(currentView === 'orderMode' ? 'allOrders' : 'orderMode');
-  }, [currentView, navigateTo]);
-
   /* --------------------------------------------------------------- screens */
 
   const lowStockItems = stock.state.stockItems.filter(isLowStock);
@@ -261,7 +255,6 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
         stock={stock}
         grillOnBoard={grillUsed(orders.state.grill, menu.state.menuItems)}
         onWipe={handleWipeData}
-        onOtherBoard={handleOrdersNavigation}
         onAssignStock={handleAssignStock}
       />
     );
@@ -273,7 +266,6 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
         sessions={sessions}
         settings={settings}
         orders={orders.state.orders}
-        onOtherBoard={handleOrdersNavigation}
         onOpenInventory={() => navigateTo('inventory')}
       />
     );
@@ -286,7 +278,6 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
         orders={orders.state.orders}
         sessions={sessions.state.tradingSessions}
         events={sessions.state.tradingEvents}
-        onOtherBoard={handleOrdersNavigation}
         assignTarget={assignTarget}
         onAssignTargetTaken={handleAssignTargetTaken}
       />
@@ -297,7 +288,6 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
         orders={orders}
         sessions={sessions}
         grillPatties={settings.state.grillPatties}
-        onOtherBoard={handleOrdersNavigation}
         menuItems={menu.state.menuItems}
       />
     );
@@ -313,7 +303,6 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
         tapToExpandParked={settings.state.tapToExpandParked}
         discountRequiresPin={settings.state.discountRequiresPin}
         onLogOversell={stock.actions.logOversell}
-        onOtherBoard={handleOrdersNavigation}
         onOpenInventory={() => navigateTo('inventory')}
         onVoidOrder={voidNow}
         onOpenRecipe={handleAssignStock}

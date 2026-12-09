@@ -40,7 +40,6 @@ export interface OrderModeScreenProps {
   tapToExpandParked: boolean;
   discountRequiresPin: boolean;
   onLogOversell: (menuItem: MenuItem, bottleneckStockItemId: string | undefined) => void;
-  onOtherBoard: () => void;
   onOpenInventory: () => void;
   /** Voids at once and says so; undo is the safety net (ADR-030). */
   onVoidOrder: (orderId: string) => void;
@@ -50,7 +49,7 @@ export interface OrderModeScreenProps {
 
 export function OrderModeScreen({
   orders, menu, lowStockItems, liveSessionId, grillPatties, activeTaxRate,
-  tapToExpandParked, discountRequiresPin, onLogOversell, onOtherBoard, onOpenInventory,
+  tapToExpandParked, discountRequiresPin, onLogOversell, onOpenInventory,
   onVoidOrder, onOpenRecipe,
 }: OrderModeScreenProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -119,7 +118,7 @@ export function OrderModeScreen({
         {/* Left Panel - Tickets */}
         <div className="bg-[var(--app-bg)] flex flex-col h-full pr-px border-r border-[var(--app-border)]" style={{ flex: 1, minWidth: 0 }}>
           <NavSlotHost>
-            <Navigation section="order" onOtherBoard={onOtherBoard} isOrderMode />
+            <Navigation section="order" />
             <NavSlot>
               <OrdersTabs />
             </NavSlot>

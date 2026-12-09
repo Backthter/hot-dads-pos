@@ -3,12 +3,12 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from 're
 import { motion } from 'motion/react';
 import {
   BarChart3, Boxes, ChevronLeft, LayoutGrid, ReceiptText, Redo2, Settings as SettingsIcon,
-  ShoppingBasket, ShoppingCart, Undo2,
+  ShoppingCart, Undo2,
 } from 'lucide-react';
 import { useNavigation, type View } from '../lib/navigation';
 import { useHistory } from '../lib/history';
 import {
-  Button, HINT, IconButton, SECTION_COLOR, SECTION_LABEL, Tooltip, alpha, useSection,
+  Button, IconButton, SECTION_COLOR, SECTION_LABEL, Tooltip, alpha, useSection,
   DURATION, GLIDE, useReducedMotion, type SectionId,
 } from '../ui';
 
@@ -61,14 +61,21 @@ const SECTION_ICON: Record<SectionId, ReactNode> = {
   settings: <SettingsIcon size={19} />,
 };
 
-export function Navigation({
-  section, onOtherBoard, isOrderMode = false,
-}: {
-  section: SectionId;
-  /** Jumps between the two order screens. */
-  onOtherBoard: () => void;
-  isOrderMode?: boolean;
-}) {
+/**
+ * Left to right (ADR-041):
+ *
+ *     [‹ back] [⌂ HOME] ··· [section tabs / actions] ··· │ [↶][↷] [TITLE]
+ *
+ * The divider separates the section's own tabs and actions from the
+ * right-hand group, and that group is one thing: undo and redo act on the
+ * section you are in, and the title says which that is. Nothing follows the
+ * title.
+ *
+ * There is no second quick-access button any more. It jumped between Order
+ * Mode and All Orders from every section; those are the two tabs of Orders
+ * now, so it had nothing left to jump between.
+ */
+export function Navigation({ section }: { section: SectionId }) {
   const { back, canGoBack, backLabel, navigate } = useNavigation();
   const history = useHistory();
   const theme = useSection();
@@ -76,9 +83,10 @@ export function Navigation({
   return (
     <div
       className="h-[68px] relative shrink-0 w-full z-30"
-      style={{
-        background: `linear-gradient(180deg, ${alpha(theme.color, 0.07)} 0%, rgba(0,0,0,0) 100%), var(--app-bg)`,
-      }}
+      // Flat. The section-tinted gradient that washed down from the top edge
+      // is gone (V1-PERSONAL 5); the coloured hairline below says where you
+      // are at no cost, and Phase 7's bloom is where that warmth goes instead.
+      style={{ background: 'var(--app-bg)' }}
     >
       {/* The rule under the bar is the section's colour rather than grey. It is
           the cheapest possible way to say where you are, and it never competes
@@ -101,46 +109,28 @@ export function Navigation({
           />
         </Tooltip>
 
-        {/* No hover text on these two. The icons say what they are, they never
-            change, and an explanation that appears every time the pointer
-            crosses the bar is noise rather than help. */}
+        {/* No hover text on Home. The icon says what it is, it never changes,
+            and an explanation that appears every time the pointer crosses the
+            bar is noise rather than help.
+
+            56 px with a 28 px icon (`size="lg"`): it is the most-pressed
+            control in the bar, and at 46 px it was the same size as
+            everything else. */}
         <IconButton
           variant={section === 'home' ? 'primary' : 'secondary'}
+          size="lg"
           onClick={() => navigate('home')}
           aria-label="Home"
           data-nav-home
-          icon={<LayoutGrid size={24} strokeWidth={2.3} />}
+          icon={<LayoutGrid size={28} strokeWidth={2.3} />}
         />
-
-        <IconButton
-          variant="secondary"
-          onClick={onOtherBoard}
-          aria-label={isOrderMode ? 'All orders' : 'Order mode'}
-          data-nav-orders
-          tone={isOrderMode ? SECTION_COLOR.orders : SECTION_COLOR.order}
-          icon={isOrderMode ? <ReceiptText size={23} strokeWidth={2.2} /> : <ShoppingBasket size={23} strokeWidth={2.2} />}
-        />
-
-        {/* Where you are. Reads as a label rather than a control, because it is
-            not one — pressing the section you are already in does nothing, and
-            a button that does nothing is worse than no button. */}
-        {section !== 'home' && (
-          <span
-            className="hidden lg:flex items-center gap-[9px] pl-[13px] pr-[15px] h-[46px] rounded-[11px] shrink-0 ml-[3px]"
-            style={{ background: theme.soft, border: `1px solid ${alpha(theme.color, 0.28)}`, color: theme.color }}
-            data-nav-section={section}
-          >
-            {SECTION_ICON[section]}
-            <span className="text-[15px] font-bold whitespace-nowrap">{SECTION_LABEL[section]}</span>
-          </span>
-        )}
 
         <NavSlotTarget />
 
         <span className="w-px h-[30px] shrink-0" style={{ background: 'var(--app-border)' }} />
 
         {/* Undo and redo, deliberately the smallest controls in the bar.
-            They sit next to the section's own tabs and are pressed rarely, so a
+            They sit between the divider and the title and are pressed rarely, so a
             full-size target here mostly catches sleeves and stray thumbs. No
             hover text either — the toast already names what was undone, at the
             moment it matters, which is after the press rather than before it. */}
@@ -164,6 +154,25 @@ export function Navigation({
             icon={<Redo2 size={17} strokeWidth={2.3} />}
           />
         </div>
+
+        {/* Where you are, at the far end, last in the bar. Reads as a label
+            rather than a control, because it is not one — pressing the section
+            you are already in does nothing, and a button that does nothing is
+            worse than no button.
+
+            In Take order the bar spans only the board column, so the far end
+            is the parked sidebar's edge, not the window's: the title sits
+            against the sidebar and never over the cart. */}
+        {section !== 'home' && (
+          <span
+            className="hidden lg:flex items-center gap-[9px] pl-[13px] pr-[15px] h-[46px] rounded-[11px] shrink-0"
+            style={{ background: theme.soft, border: `1px solid ${alpha(theme.color, 0.28)}`, color: theme.color }}
+            data-nav-section={section}
+          >
+            {SECTION_ICON[section]}
+            <span className="text-[15px] font-bold whitespace-nowrap">{SECTION_LABEL[section]}</span>
+          </span>
+        )}
       </div>
     </div>
   );

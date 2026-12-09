@@ -17,16 +17,15 @@ export interface AnalyticsScreenProps {
   settings: SettingsHandle;
   /** Every order ever taken. Scoping happens inside the view. */
   orders: Order[];
-  onOtherBoard: () => void;
   onOpenInventory: () => void;
 }
 
 export function AnalyticsScreen({
-  menu, stock, sessions, settings, orders, onOtherBoard, onOpenInventory,
+  menu, stock, sessions, settings, orders, onOpenInventory,
 }: AnalyticsScreenProps) {
   return (
 
-  <ScreenShell section="analytics" onOtherBoard={onOtherBoard}>
+  <ScreenShell section="analytics">
     <AnalyticsView
       orders={orders}
       menuItems={menu.state.menuItems}

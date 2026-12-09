@@ -21,13 +21,12 @@ export interface BoardScreenProps {
   sessions: SessionsHandle;
   /** Patties that fit on the grill (Phase 3, D2). */
   grillPatties: number;
-  onOtherBoard: () => void;
   /** For the burger tally under each ticket — the current menu (D10). */
   menuItems: MenuItem[];
 }
 
 export function BoardScreen({
-  orders, sessions, grillPatties, onOtherBoard, menuItems,
+  orders, sessions, grillPatties, menuItems,
 }: BoardScreenProps) {
   const sessionIsLive = sessions.state.live !== null;
   // Patties on the grill against what fits, for the Grill header and for each
@@ -55,7 +54,7 @@ export function BoardScreen({
     : orders.state.completed;
 
   return (
-      <ScreenShell section="orders" onOtherBoard={onOtherBoard}>
+      <ScreenShell section="orders">
         <NavSlot>
           <OrdersTabs>
             {sessionIsLive && (

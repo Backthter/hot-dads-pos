@@ -9,11 +9,9 @@ import { SectionTheme, type SectionId } from '../ui';
  * paddings, one of them missing `min-h-0` so its content could not scroll.
  */
 export function ScreenShell({
-  section, onOtherBoard, isOrderMode = false, children,
+  section, children,
 }: {
   section: SectionId;
-  onOtherBoard: () => void;
-  isOrderMode?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -26,7 +24,7 @@ export function ScreenShell({
           page's tabs could be portalled into the outgoing page's bar — which is
           why coming back to Analytics used to arrive with its tabs missing. */}
       <NavSlotHost>
-        <Navigation section={section} onOtherBoard={onOtherBoard} isOrderMode={isOrderMode} />
+        <Navigation section={section} />
         <div className="flex-1 min-h-0 flex flex-col">{children}</div>
       </NavSlotHost>
     </SectionTheme>
