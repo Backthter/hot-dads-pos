@@ -73,8 +73,10 @@ export function useNavigation(): NavigationApi {
 
 const VIEW_LABEL: Record<View, string> = {
   home: 'the main menu',
-  orderMode: 'Order Mode',
-  allOrders: 'All Orders',
+  // The two tabs of Orders (ADR-041), named as the tabs are, so the back
+  // button's *Back to Take order* matches what the bar shows.
+  orderMode: 'Take order',
+  allOrders: 'All orders',
   settings: 'Settings',
   analytics: 'Analytics',
   inventory: 'Inventory',

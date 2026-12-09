@@ -1,7 +1,7 @@
 import { memo, useState, type ReactNode } from 'react';
 import { motion } from 'motion/react';
 import {
-  BarChart3, Boxes, LogOut, ReceiptText, Settings as SettingsIcon, ShoppingCart,
+  BarChart3, Boxes, LogOut, Settings as SettingsIcon, ShoppingCart,
 } from 'lucide-react';
 import type { View } from '../lib/navigation';
 import {
@@ -9,7 +9,12 @@ import {
 } from '../ui';
 
 /**
- * The main menu: five tiles, sized by how much they are used.
+ * The main menu: four tiles, sized by how much they are used.
+ *
+ * Five until Phase 5, when Order Mode and All Orders became the two tabs of one
+ * Orders section (ADR-041). The Orders tile keeps the id `order` — and so the
+ * teal, and `[data-home-tile="order"]` for the smoke check — and carries the
+ * board's count that the All Orders tile used to.
  *
  * Two problems with what was here before, and the second is the one that
  * mattered.
@@ -19,7 +24,8 @@ import {
  * looked exactly like the one you open twice a month, and the hit areas were
  * curved slices whose centre of mass was nowhere near where the label was. Here
  * Order is four times the size of anything else because that is four times what
- * it is worth, and every target is a rectangle.
+ * it is worth, and every target is a rectangle. (Six times since Phase 5, in a
+ * 3 × 3 grid: it took All Orders' share when the two became one section.)
  *
  * The second is that it was slow — a measured median of 50ms per frame while
  * moving the pointer across it, worst frame 217ms, on hardware far faster than
@@ -66,6 +72,18 @@ export function inventoryCaption(lowStockCount: number, noRecipeCount: number): 
   return [low, none].filter(Boolean).join(' · ') || 'Stock and recipes';
 }
 
+/**
+ * What the Orders tile says under its name: the session if one is trading, and
+ * how many tickets are on the board — the line the All Orders tile used to
+ * carry, now that both screens are behind one tile (ADR-041). An empty board
+ * says nothing about it: *0 on the board* is a line to read that tells you
+ * nothing. Pure, so the wording can be checked.
+ */
+export function ordersCaption(liveSessionName: string | null, openOrderCount: number): string {
+  const trading = liveSessionName ? `${liveSessionName} · trading` : 'Take an order';
+  return openOrderCount > 0 ? `${trading} · ${openOrderCount} on the board` : trading;
+}
+
 export function HomeScreen({
   onNavigate, onLogout, lowStockCount, noRecipeCount, liveSessionName, openOrderCount,
 }: {
@@ -81,21 +99,15 @@ export function HomeScreen({
 
   const tiles: Tile[] = [
     {
+      // `order`, not `orders`: the id is the colour (teal) and the smoke
+      // check's selector, and the tile opens on Take order.
       id: 'order',
       view: 'orderMode',
-      label: 'Order',
-      caption: liveSessionName ? `${liveSessionName} · trading` : 'Take an order',
+      label: 'Orders',
+      caption: ordersCaption(liveSessionName, openOrderCount),
       icon: <ShoppingCart size={64} strokeWidth={1.9} />,
       area: 'order',
       primary: true,
-    },
-    {
-      id: 'orders',
-      view: 'allOrders',
-      label: 'All Orders',
-      caption: openOrderCount > 0 ? `${openOrderCount} on the board` : 'The board',
-      icon: <ReceiptText size={34} strokeWidth={2} />,
-      area: 'orders',
       badge: openOrderCount > 0 ? String(openOrderCount) : undefined,
     },
     {
@@ -150,11 +162,16 @@ export function HomeScreen({
         className="flex-1 min-h-0 grid gap-[16px] px-[26px] pb-[26px]"
         data-home-grid
         style={{
-          gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-          gridTemplateRows: 'repeat(2, minmax(0, 1fr))',
+          // Orders two columns wide and the full height; the other three
+          // stacked beside it. Four tiles in the old 4 × 2 grid would leave a
+          // hole or one stretched tile, and a stretched Settings would claim a
+          // weight it has not earned.
+          gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+          gridTemplateRows: 'repeat(3, minmax(0, 1fr))',
           gridTemplateAreas: `
-            "order order orders inventory"
-            "order order analytics settings"
+            "order order inventory"
+            "order order analytics"
+            "order order settings"
           `,
         }}
       >

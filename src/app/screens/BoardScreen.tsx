@@ -2,7 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { SessionBar } from '../components/SessionBar';
 import { ScreenShell } from '../components/ScreenShell';
 import { Section } from '../components/Section';
-import { NavSlot, NavTabs } from '../components/Navigation';
+import { NavSlot, OrdersTabs } from '../components/Navigation';
 import { HINT, SegmentedControl } from '../ui';
 import { withDisplayNumbers } from '../lib/sessions';
 import { grillUsed } from '../lib/orders';
@@ -10,7 +10,8 @@ import type { OrdersHandle, SessionsHandle } from '../state';
 import type { MenuItem, Order } from '../types';
 
 /**
- * All Orders: the kitchen board, with the session controls above it.
+ * All orders — the second tab of Orders (ADR-041): the kitchen board, with the
+ * session controls above it.
  *
  * Four bands and a bar. Everything it can do belongs to `useOrders` or
  * `useSessions`; this file decides only what is shown and in what order.
@@ -55,10 +56,10 @@ export function BoardScreen({
 
   return (
       <ScreenShell section="orders" onOtherBoard={onOtherBoard}>
-        {sessionIsLive && (
-          <NavSlot>
-            <NavTabs>
-              <span className="ml-[2px]">
+        <NavSlot>
+          <OrdersTabs>
+            {sessionIsLive && (
+              <span className="ml-[10px] pl-[12px] border-l border-[var(--app-border)]">
                 <SegmentedControl
                   value={sessions.state.completedFilter}
                   onChange={sessions.actions.setCompletedFilter}
@@ -68,9 +69,9 @@ export function BoardScreen({
                   ]}
                 />
               </span>
-            </NavTabs>
-          </NavSlot>
-        )}
+            )}
+          </OrdersTabs>
+        </NavSlot>
 
         <div className="flex-1 overflow-auto p-[20px] flex flex-col gap-[12px]">
           <SessionBar

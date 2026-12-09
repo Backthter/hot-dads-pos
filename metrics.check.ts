@@ -53,7 +53,7 @@ import { isDealItem, reorder, soldSeparately } from './src/app/lib/menu';
 import { formatTicket } from './src/print/printTicket';
 import { pickerOrder } from './src/app/inventory/StockPicker';
 import { recipeOrder } from './src/app/inventory/AssignScreen';
-import { inventoryCaption } from './src/app/components/HomeScreen';
+import { inventoryCaption, ordersCaption } from './src/app/components/HomeScreen';
 import { takeOffRefusal } from './src/app/inventory/ItemSheet';
 import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
@@ -3115,6 +3115,19 @@ console.log('\nIdle cutoff');
   check('  the input is not mutated', ids, ['food', 'drinks', 'deals', 'sides']);
   // The wrong answer is a swap: 0 → 2 swapping would give deals, drinks, food.
   check('  wrong answer (a swap) is not it', JSON.stringify(reorder(ids, 0, 2)) === JSON.stringify(['deals', 'drinks', 'food', 'sides']), false);
+}
+
+/* ------------------------------------------- Phase 5: the Orders tile */
+{
+  console.log('\nPhase 5 — the Orders home tile carries the board');
+  // Two things on one line: the session, if trading, and the board's count —
+  // which the All Orders tile carried before the two screens became one.
+  check('orders tile: trading, 4 on the board',
+    ordersCaption('Riverside Market', 4), 'Riverside Market · trading · 4 on the board');
+  check('orders tile: no session, 2 on the board', ordersCaption(null, 2), 'Take an order · 2 on the board');
+  check('orders tile: no session, empty board', ordersCaption(null, 0), 'Take an order');
+  // The wrong answer is a line about nothing: '… · 0 on the board'.
+  check('  wrong answer (0 on the board) is not it', ordersCaption(null, 0).includes('0 on the board'), false);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);

@@ -50,10 +50,12 @@ export function NavSlotHost({ children }: { children: ReactNode }) {
   return <SlotCtx.Provider value={value}>{children}</SlotCtx.Provider>;
 }
 
+// Take order and All orders are one section (ADR-041), so its title wears one
+// icon whichever tab is open; the tab says which screen, the colour too.
 const SECTION_ICON: Record<SectionId, ReactNode> = {
   home: <LayoutGrid size={19} />,
   order: <ShoppingCart size={19} />,
-  orders: <ReceiptText size={19} />,
+  orders: <ShoppingCart size={19} />,
   analytics: <BarChart3 size={19} />,
   inventory: <Boxes size={19} />,
   settings: <SettingsIcon size={19} />,
@@ -261,6 +263,49 @@ export function NavTab({
 /** The container a section's tabs go in, so their spacing is not re-invented. */
 export function NavTabs({ children }: { children: ReactNode }) {
   return <div className="flex items-center gap-[4px] mr-auto ml-[6px] min-w-0 overflow-x-auto">{children}</div>;
+}
+
+/**
+ * The Orders section's two screens, as tabs (ADR-041).
+ *
+ * Taking orders and watching them were two home tiles and a quick-swap button
+ * in every section's bar that jumped between them — the only pair of screens
+ * in the program reached that way, while Analytics and Inventory keep their
+ * screens as tabs. They are one section now, with the same tabs as the others.
+ *
+ * Each tab is still its own `View`, not a tab state inside one screen. The two
+ * are laid out differently — in Take order the bar spans only the board column,
+ * because the cart runs the full height beside it — and `useOrders` already
+ * sends an edit to Take order by view. Switching is therefore `navigate`, which
+ * puts a step on the back stack exactly as `useTabStep` does for a tab
+ * elsewhere: back from All orders lands on Take order, not on the main menu.
+ *
+ * Anything a screen adds to the bar (the board's session filter) goes after
+ * the two tabs as children, so the tabs always come first and in one place.
+ */
+export function OrdersTabs({ children }: { children?: ReactNode }) {
+  const { view, navigate } = useNavigation();
+  return (
+    <NavTabs>
+      <NavTab
+        active={view === 'orderMode'}
+        onClick={() => navigate('orderMode')}
+        icon={<ShoppingCart size={19} />}
+        label="Take order"
+        groupId="orders"
+        data-orders-tab="take"
+      />
+      <NavTab
+        active={view === 'allOrders'}
+        onClick={() => navigate('allOrders')}
+        icon={<ReceiptText size={19} />}
+        label="All orders"
+        groupId="orders"
+        data-orders-tab="all"
+      />
+      {children}
+    </NavTabs>
+  );
 }
 
 /** Right-aligned actions belonging to the current screen. */

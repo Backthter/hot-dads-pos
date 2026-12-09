@@ -71,10 +71,16 @@ export const SECTION_COLOR: Record<SectionId, string> = {
   settings: '#7C7C8C',
 };
 
+/**
+ * `order` and `orders` are the two screens of one section, Orders (ADR-041),
+ * so they share a name. They keep their own colours: the bar's title and the
+ * lit tab are teal on Take order and blue on All orders, so which screen you
+ * are on still reads at a glance.
+ */
 export const SECTION_LABEL: Record<SectionId, string> = {
   home: 'Home',
-  order: 'Order Mode',
-  orders: 'All Orders',
+  order: 'Orders',
+  orders: 'Orders',
   analytics: 'Analytics',
   inventory: 'Inventory',
   settings: 'Settings',
