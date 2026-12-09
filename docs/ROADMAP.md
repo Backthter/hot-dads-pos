@@ -1,11 +1,11 @@
 # Where this is
 
-**Now:** Phase 1E — Forecasting, in `plan/V1-REMAINING-PROMPT.md`. 1G is complete (`phases/PHASE-1G-STOCKROOM.md`); 1E's prep list button goes in the Shelf header it built
+**Now:** Phase 2 — Units and portions, in `plan/V1-REMAINING-PROMPT.md`. 1E is complete (`phases/PHASE-1E-FORECASTING.md`)
 **Default branch:** `master`
-**Checks:** 605 in `metrics.check.ts`, all passing — verified at the end of
-1G-ii, which added none (it moved screens; its regression was pinned in 1G-i). `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
+**Checks:** 654 in `metrics.check.ts`, all passing — verified at the end of
+1E, which added 49. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
 writes a `package-lock.json` and flattens the layout.
-**Next ADR:** 035 — `02-DECISIONS.md` ends at ADR-034
+**Next ADR:** 037 — `02-DECISIONS.md` ends at ADR-036
 
 This page is an index of plans, not a plan. One line per phase. If it takes ten
 minutes to read, it has stopped doing its job.
@@ -30,6 +30,7 @@ Updated by every phase, as part of that phase's work.
 | **1F** | Void from the ticket menu on release, undo as the safety net, and a void takes its open edit; add-ons as menu items sold on their own line, attached to a parent; declared patties and a burger tally per ticket, section and cart | 030–032 |
 | **1G-i** | 1G to its cut line: popovers stop closing when their own list scrolls; ingredients chosen from a pop-up grid of the shelf; Assign Stock is Recipes, with no-recipe items first and badged | 033 |
 | **1G-ii** | The rest of 1G: one item, one place — the item sheet (Add · Use up · Count · Edit) replaces Manage, Packets and Drain mode; the Shelf's header holds the whole-shelf actions; *Empty*, not *Drain* | 034 |
+| **1E** | Pace is a band from comparable sessions — same event, else weekday, else all, five or nothing — shown on Finance for a running session; prep is a quantile of demand (sales plus oversells), not mean sales, printed from the Shelf | 035–036 |
 
 ## Next
 
@@ -37,7 +38,6 @@ Updated by every phase, as part of that phase's work.
 
 | | | |
 |---|---|---|
-| **1E** | Forecasting | session pace curves and within-day projection; prep forecasting from demand quantiles |
 | **2** | Inventory and units | continuous unit entry; portions (grams per patty); ~~Drain → Delete~~ — *done in 1G-ii as* Empty *(ADR-034)*; the unassigned badge — *Recipes done, Settings and Order Mode left* |
 | **3** | The grill, in patties | capacity counts portions, not tickets; partial loading |
 | **4** | Menu settings repair | deals inline; obvious add; deferred category reorder with a lifted drag |

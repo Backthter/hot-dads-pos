@@ -1710,3 +1710,83 @@ in two places again. *Packet fields saved through `setPacket` on their own* —
 one Save would then have been two undo entries for one change. *A swipe or
 long-press menu on tiles instead of a sheet* — nothing to read the item's number
 against while acting on it, and no room for Edit.
+
+---
+
+## ADR-035 — Pace is a band from comparable sessions, never a point
+
+**Status:** accepted · 2026-12 · Phase 1E, D1–D3 · Builds `PHASE-1.md` E1
+
+**Context:** During service the question at the till is *how is today going* —
+will it pay, and roughly when. Revenue per trading hour answers how it has gone,
+not where it is heading, and a straight-line extrapolation of it is wrong in the
+shape of every day this stall trades: the evening rush, the market's lunchtime.
+
+**Decision:** `analytics/forecast.ts`. A **pace curve** is, for each ended
+session, the cumulative share of its final net revenue at each 15-minute mark of
+**trading** time (`paceCurve`). A live session is compared with **the same
+event's earlier days; else the same weekday; else all sessions** — the first
+tier with at least **5**, the newest **8** of it (`comparableSessions`). With
+fewer than 5 there is no projection, and Finance says *Need 5 similar sessions to
+project — have N.* The projection is revenue so far ÷ each comparable curve's
+share at the current elapsed trading time, reported **p25 – p75**
+(`projectSession`), with `now` passed in (ADR-009). Break-even's time is read off
+the pointwise-median curve scaled through today's takings (`breakEvenEta`);
+the sentence is omitted when break-even is blocked, and while the session is
+paused it gives trading time still needed rather than a clock time.
+
+It is a **projection** in convention 5's sense: it moves with how far through the
+session the reader is, is labelled *A projection*, and is never offered as a
+target. It appears only on Finance, only when the scope is a session that has not
+ended (`PacePanel`).
+
+**Pauses are placed, not known.** A session stores the total it spent paused,
+not when. A past curve folds that total into the longest gaps between its orders,
+largest first (`tradingOffsets`) — a pause is a stretch without sales, and the
+night of a two-day market is the longest gap by far. Without this the night counts
+as trading and the curve says the session was a fraction done at a point it had
+finished. Exact placement needs a pause log (`OPEN.md`).
+
+**Rejected:** *A single projected figure* — reads as a promise, and as a target.
+*Averaging every session* — a Tuesday evening and a Saturday market have
+different shapes; the tiers exist so that a market is compared with markets.
+*Projecting from fewer than five* — a band from one Saturday is that Saturday.
+*Wall-clock curves* — a pause would move the session along its curve.
+
+---
+
+## ADR-036 — Prep is a quantile of demand, not mean sales
+
+**Status:** accepted · 2026-12 · Phase 1E, D4–D7 · Builds `PHASE-1.md` E2
+
+**Context:** *How much do I bring* was answered from memory. Mean sales is the
+obvious formula and is wrong twice over: an item that ran out sold exactly what
+was brought, so its sales under-state what it could have sold; and running out
+and having some left over do not cost the same — leftover mince goes in the
+freezer, a stockout is a lost sale.
+
+**Decision:** `prepList` in `analytics/forecast.ts`. **Demand** per menu item per
+session is `quantity + oversoldQuantity` over its unvoided lines (`sessionDemand`).
+The **suggested prep** is the chosen quantile of that demand over the newest 8
+sessions like the next one (*recent*, a weekday, or an event — chosen on the
+sheet), rounded up; **p80** by default, a slider from **p50** (lean) to **p95**.
+A session in which an item sold nothing counts as 0. Fewer than 5 sessions and
+there is no list. Ingredients roll up through `requirementsFor` against the
+shelf: *Needed · Have · Short by*. The list is for **one service** — no per-event
+par levels, no multipliers — and is a **printable table** (the reorder list's
+print path), not a chart. It is a target, so it takes no `now`.
+
+`quantile` (in `metrics.ts`) interpolates between order statistics, so the
+slider moves smoothly over five to eight values, and an empty sample is `null`.
+
+**On D4, as built.** In this program an oversold unit is one rung up after the
+shelf said it was out (*Add anyway*), so it is inside `quantity` *and* counted in
+`oversoldQuantity`; the sum counts it twice. That is kept as written: each sale
+made past an empty shelf stands for a customer who would have walked had the
+shelf really been empty, and the ones who did walk — who pressed *Cancel* on the
+sold-out prompt — leave no record. The owner may prefer `quantity` alone plus a
+record of cancellations; `OPEN.md` carries it.
+
+**Rejected:** *Mean sales* — under-preps exactly the items that sell out, and the
+check asserts against it. *Per-event par levels and planned-service multipliers*
+— the owner wants stock simple (D6). *A chart* — the output is taken shopping.
