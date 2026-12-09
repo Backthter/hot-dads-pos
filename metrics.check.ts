@@ -39,6 +39,7 @@ import {
 } from './src/app/lib/orders';
 import { isDealItem } from './src/app/lib/menu';
 import { formatTicket } from './src/print/printTicket';
+import { pickerOrder } from './src/app/inventory/StockPicker';
 import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
 import { resolveScope, type Scope } from './src/app/analytics/scope';
@@ -2514,6 +2515,22 @@ check('tally: three singles', describeTally(ticketTally([tl('m-classic', 2), tl(
 check('sumTallies adds field by field',
   sumTallies([meal, ticketTally([tl('m-classic'), tl('m-xpatty', 2, 'm-classic')], demoMenu)]),
   { items: 8, burgers: 4, bySize: { 1: 1, 2: 2, 3: 1 }, unresolved: 0 });
+
+/* ===================================================== Phase 1G · the stockroom */
+
+/* ----------------------------------------------------- the ingredient picker */
+// The demo shelf: Beef patty, Chicken fillet, Burger bun, Cheese slice,
+// Potatoes, Coke can, Sprite can, Napkins. "bu" is in Burger bun and nothing
+// else — not in "Beef patty", whose letters are b…u but not together.
+const demoShelf = demoForStock.stockItems;
+check('picker: "bu" finds Burger bun only',
+  pickerOrder(demoShelf, new Set(), 'bu').map(i => i.name), ['Burger bun']);
+check('picker: case does not matter', pickerOrder(demoShelf, new Set(), 'BU').map(i => i.name), ['Burger bun']);
+// Taken items sort after every untaken one, whatever their names.
+const pickTaken = pickerOrder(demoShelf, new Set(['s-bun', 's-cheese']), '').map(i => i.name);
+check('picker: taken items go last', pickTaken.slice(-2), ['Burger bun', 'Cheese slice']);
+check('  the rest alphabetical', pickTaken.slice(0, 3), ['Beef patty', 'Chicken fillet', 'Coke can']);
+check('picker: an empty query is the whole shelf', pickerOrder(demoShelf, new Set(), '  ').length, demoShelf.length);
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);
