@@ -29,9 +29,13 @@ Updated by every phase, as part of that phase's work.
 
 ## Next
 
+**Every phase below is specified in one resumable prompt, `plan/V1-REMAINING-PROMPT.md`.** Hand it to an agent as is; it starts at the first phase not in *Done*.
+
 | | | |
 |---|---|---|
-| **1C-iv** | Things | the Inventory and Business tables; History · Stock |
+| **1C-iv** | Things | the Inventory and Business tables; History · Stock — *Services* of cover, not days, and count variance as defined in `plan/PHASE-1-REVIEW.md` R1–R2 |
+| **1F** | The board and the counter | void from the ticket menu; add-ons for menu items (extra cheese, extra patty); a burger/item tally per ticket and per section — in `plan/V1-REMAINING-PROMPT.md` |
+| **1G** | A simpler stockroom | Shelf · Recipes · History; one sheet per stock item (add, use up, count, edit); a pop-up stock grid for recipes; dropdowns stop closing when scrolled — in `plan/V1-REMAINING-PROMPT.md` |
 | **1E** | Forecasting | session pace curves and within-day projection; prep forecasting from demand quantiles |
 | **2** | Inventory and units | continuous unit entry; portions (grams per patty); Drain → Delete; the unassigned-recipe badge |
 | **3** | The grill, in patties | capacity counts portions, not tickets; partial loading |
