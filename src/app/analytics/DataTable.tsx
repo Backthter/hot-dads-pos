@@ -36,6 +36,13 @@ export interface DataColumn<Row> {
    */
   value: (row: Row) => number | string | null;
   format?: (value: number | string) => string;
+  /**
+   * The cell's text, when formatting needs more than the value — a quantity
+   * that reads `6.75 kg` on one row and `24 pcs` on the next. `value` still
+   * decides sorting and still decides `—`: this is only consulted when it is
+   * not null, so it cannot turn an unknown into a figure.
+   */
+  display?: (row: Row) => string;
   /** Numbers right, words left. Defaults from the first non-null value's type. */
   align?: 'left' | 'right';
   /**
@@ -64,9 +71,22 @@ export interface DataTableProps<Row> {
   headerLabel: string;
   /** Column id to sort by initially. Omit to keep the order given. */
   defaultSort?: string;
+  /**
+   * Which way `defaultSort` starts. Descending unless said otherwise — the
+   * Inventory table is the first caller that wants the smallest first, because
+   * the item about to run out is the row that matters (1C-iv).
+   */
+  defaultDescending?: boolean;
   /** Hides every column marked `money`. Resolved by `AnalyticsView` (ADR-019). */
   moneyHidden?: boolean;
   onPickRow?: (row: Row) => void;
+  /**
+   * A cell that opens something of its own — Inventory's *Used* opens the
+   * movements behind that number. Only the columns named here are clickable,
+   * and a click on one does not also fire `onPickRow`.
+   */
+  onPickCell?: (row: Row, columnId: string) => void;
+  pickableColumns?: readonly string[];
   /** Rows that total the ones above them, drawn apart. */
   isSummary?: (row: Row) => boolean;
   emptyLabel?: string;
@@ -92,12 +112,13 @@ export function renderCell(value: number | string | null, format?: (v: number | 
 }
 
 export function DataTable<Row>({
-  rows, columns, keyOf, header, headerLabel, defaultSort,
-  moneyHidden = false, onPickRow, isSummary, emptyLabel = 'Nothing to show for this period.',
+  rows, columns, keyOf, header, headerLabel, defaultSort, defaultDescending = true,
+  moneyHidden = false, onPickRow, onPickCell, pickableColumns, isSummary,
+  emptyLabel = 'Nothing to show for this period.',
 }: DataTableProps<Row>) {
   const theme = useSection();
   const [sort, setSort] = useState<{ id: string; descending: boolean } | null>(
-    defaultSort ? { id: defaultSort, descending: true } : null);
+    defaultSort ? { id: defaultSort, descending: defaultDescending } : null);
 
   const shown = useMemo(() => visibleColumns(columns, moneyHidden), [columns, moneyHidden]);
 
@@ -208,11 +229,18 @@ export function DataTable<Row>({
                 </td>
                 {shown.map(column => {
                   const detail = column.detail?.(row) ?? null;
+                  const pickable = Boolean(onPickCell && pickableColumns?.includes(column.id)
+                    && column.value(row) !== null);
                   return (
                     <td
                       key={column.id}
                       data-table-cell={column.id}
-                      className="px-[10px] py-[8px] text-[13px] tabular-nums whitespace-nowrap"
+                      data-table-cell-pickable={pickable ? '' : undefined}
+                      onClick={pickable ? (event => {
+                        event.stopPropagation();
+                        onPickCell!(row, column.id);
+                      }) : undefined}
+                      className={`px-[10px] py-[8px] text-[13px] tabular-nums whitespace-nowrap${pickable ? ' cursor-pointer underline decoration-dotted underline-offset-[3px]' : ''}`}
                       style={{
                         textAlign: column.align ?? 'right',
                         color: column.tone?.(row) ?? 'var(--app-text-secondary)',
@@ -220,7 +248,9 @@ export function DataTable<Row>({
                       }}
                     >
                       <span className="flex flex-col" style={{ alignItems: (column.align ?? 'right') === 'right' ? 'flex-end' : 'flex-start' }}>
-                        <span>{renderCell(column.value(row), column.format)}</span>
+                        <span>{column.display && column.value(row) !== null
+                          ? column.display(row)
+                          : renderCell(column.value(row), column.format)}</span>
                         {detail && (
                           <span className="text-[10.5px] text-[var(--app-text-muted)] leading-[14px]">
                             {detail}

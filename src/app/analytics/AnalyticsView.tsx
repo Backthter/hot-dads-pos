@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { Boxes, Coins, History as HistoryIcon, ShoppingBag } from 'lucide-react';
 import { Screen } from './AnalyticsUI';
@@ -12,7 +12,7 @@ import { CostsExplainer } from './CostsExplainer';
 import { ScopePicker } from './ScopePicker';
 import { ExportMenu } from './ExportMenu';
 import { FinanceTab } from './tabs/FinanceTab';
-import { InventoryTab } from './tabs/InventoryTab';
+import { InventoryTab, type StockHistoryPreset } from './tabs/InventoryTab';
 import { BusinessTab } from './tabs/BusinessTab';
 import { HistoryTab } from './tabs/HistoryTab';
 import {
@@ -22,7 +22,7 @@ import {
 import { DEFAULT_SCOPE, resolveScope, trendBuckets, type Scope } from './scope';
 import {
   attachmentPairs, breakEven, breakEvenByItem, bucketsFor, categoryPerformance, costSummary,
-  dataQuality, financeRows, itemMargins, moneyLedger, stockPurchasesValue,
+  dataQuality, financeRows, inventoryRows, itemMargins, moneyLedger, stockPurchasesValue,
   deadStock, eventPerformance, foodCost, grainFor, inventoryTurnover, inventoryValue,
   itemPerformance, popularityTrend, queueBands, salesMix, sessionPerformance, shrinkageValue,
   stockoutStats, throughput, totalsFor, tradingHours, voidStats,
@@ -495,6 +495,30 @@ export function AnalyticsView(props: AnalyticsViewProps) {
   // move. Cheap enough to take the tick: one pass over the ledger.
   const dead = useMemo(() => deadStock(stockItems, movements, now), [stockItems, movements, now]);
 
+  /**
+   * The moment the Inventory table is read at: the end of the scope, or now if
+   * the scope is still running.
+   *
+   * Taken from `now` but **not keyed on it**. A live scope's table would
+   * otherwise rebuild every five seconds to produce the same rows (ADR-009). It
+   * is keyed on the ledger instead, so a sale rung up during service moves the
+   * moment forward and lands in the table; between sales nothing on the shelf
+   * has changed and nothing is recomputed.
+   */
+  const asOf = useMemo(() => Math.min(range.end, now), [range, movements, stockItems]);
+  const inventoryTableRows = useMemo(
+    () => inventoryRows({ stockItems, movements, sessions, range, asOf }),
+    [stockItems, movements, sessions, range, asOf]);
+
+  /**
+   * Where History · Stock opens when an Inventory figure is tapped.
+   *
+   * Held here because the tap and the table it opens are on different tabs,
+   * and this is the one component that owns both. History · Stock consumes it
+   * once as its starting filter; the user can change it from there.
+   */
+  const [stockPreset, setStockPreset] = useState<StockHistoryPreset | null>(null);
+
   const revenuePerHour = resolved.tradingHours > 0
     ? current.netRevenue / resolved.tradingHours : null;
   const busiestHour = hours.reduce((best, h) => (h.orders > best.orders ? h : best), hours[0]);
@@ -627,8 +651,14 @@ export function AnalyticsView(props: AnalyticsViewProps) {
             {tab === 'inventory' && (
               <InventoryTab
                 key="inventory"
+                rows={inventoryTableRows}
                 moneyHidden={lock.moneyHidden}
                 onOpenInventory={props.onOpenInventory}
+                onOpenHistory={preset => {
+                  setStockPreset(preset);
+                  setHistorySource('stock');
+                  setTab('history');
+                }}
               />
             )}
 
