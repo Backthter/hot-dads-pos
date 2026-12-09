@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  ChevronRight, ClipboardCheck, ClipboardList, Droplet, History, MoreHorizontal, Package, Plus, Printer,
+  ChefHat, ChevronRight, ClipboardCheck, ClipboardList, Droplet, History, MoreHorizontal, Package, Plus, Printer,
   Search, Settings2, X,
 } from 'lucide-react';
 import { StockIcon } from './icons';
@@ -21,11 +21,13 @@ import {
   ConfirmDialog, EmptyState, HINT, Popover, PopoverItem, TextInput, Tooltip, alpha,
 } from '../ui';
 import { StockTakeScreen, type StockTakeLine } from './StockTakeScreen';
+import { PrepSheet } from './PrepSheet';
 import {
   MOVEMENT_LABELS, estimateAll, formatQuantityLabel, isLowStock, reorderList, scarcityColor,
 } from '../lib/inventory';
 import type {
-  MenuItem, MenuItemStockAssignment, StockItem, StockMovement, StockMovementReason,
+  MenuItem, MenuItemStockAssignment, Order, StockItem, StockMovement, StockMovementReason,
+  TradingEvent, TradingSession,
 } from '../types';
 
 type Tab = 'add' | 'assign' | 'history';
@@ -57,7 +59,12 @@ export interface InventoryViewProps {
   onSaveAssignments: (menuItemId: string, rows: { stockItemId: string; quantityPerItem: number }[]) => void;
   onUndoMovement: (movementId: string) => void;
   onStockTake: (lines: StockTakeLine[], note: string) => void;
-  onPrintReorder?: (lines: string[]) => void;
+  /** Prints lines on the receipt printer, under `title` (the reorder list's by default). */
+  onPrintReorder?: (lines: string[], title?: string) => void;
+  /** What the prep list reads (1E): demand comes from orders, grouped by session. */
+  orders: Order[];
+  sessions: TradingSession[];
+  events: TradingEvent[];
   onDrainStock: (itemIds: string[], note?: string) => void;
   /**
    * A menu item to open Assign Stock on, handed over by whoever navigated here.
@@ -72,6 +79,7 @@ export function InventoryView({
   stockItems, menuItems, assignments, movements,
   onAdjustStock, onSaveStockItem, onDeleteStockItem, onSaveAssignments,
   onUndoMovement, onStockTake, onPrintReorder, onDrainStock,
+  orders, sessions, events,
   assignTarget, onAssignTargetTaken,
 }: InventoryViewProps) {
   const [tab, setTabRaw] = useStickyState<Tab>('inventory.tab', 'add');
@@ -91,6 +99,7 @@ export function InventoryView({
   const [pulse, setPulse] = useState<{ id: string; delta: number; key: number } | null>(null);
   const [expandedEstimate, setExpandedEstimate] = useState<string | null>(null);
   const [showReorder, setShowReorder] = useState(false);
+  const [showPrep, setShowPrep] = useState(false);
   /** The stock item whose sheet is open (1G, D2), by id so it reads live. */
   const [sheetId, setSheetId] = useState<string | null>(null);
   const sheetItem = sheetId ? stockItems.find(s => s.id === sheetId) ?? null : null;
@@ -133,6 +142,7 @@ export function InventoryView({
   // The reorder sheet has no ScreenHeader to register a back step for it. The
   // item sheet registers its own.
   useBackHandler(showReorder, 'the reorder list', () => setShowReorder(false));
+  useBackHandler(showPrep, 'the prep list', () => setShowPrep(false));
 
   const adjust = (
     itemId: string, delta: number, reason: StockMovementReason, note?: string, totalCost?: number,
@@ -288,6 +298,11 @@ export function InventoryView({
                           <GhostButton onClick={() => setShowReorder(true)} data-open-reorder-shelf title={HINT.reorderList}>
                             <ClipboardList size={19} /> {reorder.length > 0 ? `Reorder (${reorder.length})` : 'Reorder'}
                           </GhostButton>
+                          {/* Beside Reorder because they are read together: what to
+                              bring, then what to buy to bring it (1E). */}
+                          <GhostButton onClick={() => setShowPrep(true)} data-open-prep title={HINT.prepList}>
+                            <ChefHat size={19} /> Prep list
+                          </GhostButton>
                           <Popover
                             label="More shelf actions"
                             align="right"
@@ -416,6 +431,21 @@ export function InventoryView({
         onAllHistory={id => { setSheetId(null); setHistoryFilter(id); setTab('history'); }}
         onClose={() => setSheetId(null)}
       />
+
+      <AnimatePresence>
+        {showPrep && (
+          <PrepSheet
+            menuItems={menuItems}
+            assignments={assignments}
+            stockItems={stockItems}
+            orders={orders}
+            sessions={sessions}
+            events={events}
+            onClose={() => setShowPrep(false)}
+            onPrint={onPrintReorder}
+          />
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {showReorder && (

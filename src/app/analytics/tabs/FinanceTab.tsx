@@ -3,6 +3,7 @@ import { AlertTriangle, Clock, Coins, HelpCircle, ShoppingBag, Timer } from 'luc
 import { ACCENT, DANGER, KpiCard, Panel, RankedRows, Screen, money } from '../AnalyticsUI';
 import { Button } from '../../ui';
 import { FinanceTable } from './FinanceTable';
+import { PacePanel, type PaceView } from './PacePanel';
 import type {
   DataQualityIssue, DeadStockItem, FinanceRow, InventoryValue, QueueBand,
   StockoutStats, ThroughputStats, Totals, TurnoverStats,
@@ -56,6 +57,8 @@ export interface FinanceTabProps {
   /** The scope's own two figures, taken as values rather than as the scope. */
   tradingHours: number;
   sessionScoped: boolean;
+  /** How today is going — only when the scope is a session still running (1E). */
+  pace: PaceView | null;
   onOpenInventory: () => void;
   onOpenCosts: () => void;
   onOpenExplainer: () => void;
@@ -67,7 +70,7 @@ const pct = (n: number) => `${n.toFixed(1)}%`;
 export function FinanceTab({
   issues, current, prior, tp, bands, stockouts, stock, turnover, shrink, dead,
   financeRows, financeHours, sessions, onPickFinanceRow, moneyHidden, tradingHours, sessionScoped,
-  onOpenInventory, onOpenCosts, onOpenExplainer,
+  pace, onOpenInventory, onOpenCosts, onOpenExplainer,
 }: FinanceTabProps) {
   return (
     <Screen>
@@ -94,6 +97,13 @@ export function FinanceTab({
           ))}
         </div>
       )}
+
+      {/*
+        Pace first when there is a service running: during service it is the
+        question the screen is opened to answer. It is absent otherwise rather
+        than empty — a finished day has a figure, not a projection.
+      */}
+      {pace && <PacePanel view={pace} />}
 
       {/*
         The two ways out of this tab, together at the top.

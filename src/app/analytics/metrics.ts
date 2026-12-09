@@ -3131,3 +3131,28 @@ export function dataQuality(
 
   return issues;
 }
+
+/* ------------------------------------------------------------ quantiles */
+
+/**
+ * The `p`-quantile of `values`, `p` in 0..1, interpolating linearly between
+ * order statistics (the R-7 / spreadsheet `PERCENTILE.INC` rule): the value at
+ * rank `(n − 1) × p`, part-way between its neighbours.
+ *
+ * Interpolated rather than nearest-rank because the samples here are small —
+ * five to eight sessions — and nearest-rank turns a slider into a staircase:
+ * p80 and p85 of five values would be the same number, and dragging the prep
+ * slider would do nothing for long stretches.
+ *
+ * Empty is `null`, never 0. "No history" is not "demand of nothing", and a
+ * prep list that read it as zero would tell the stall to bring nothing.
+ */
+export function quantile(values: number[], p: number): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const clamped = Math.min(1, Math.max(0, p));
+  const rank = (sorted.length - 1) * clamped;
+  const lo = Math.floor(rank);
+  const hi = Math.ceil(rank);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (rank - lo);
+}

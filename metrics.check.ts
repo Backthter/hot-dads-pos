@@ -10,8 +10,15 @@ import {
   accumulate, businessRows, deadStock, financeRows, isReceipt, moneyLedger, perUnitChargeOf,
   foodCost, inventoryRows, inventoryTurnover, inventoryValue, itemMargins, itemPerformance, ledgerLevelsAt, queueBands,
   receiptValue, resolveCosts, resolveEntryAmount, resolveRange, salesMix, shrinkageValue,
-  stockPurchasesValue, stockoutStats, totalsFor, voidStats,
+  quantile, stockPurchasesValue, stockoutStats, totalsFor, voidStats,
 } from './src/app/analytics/metrics';
+import {
+  breakEvenEta, comparableSessions, paceCurve, paceCurves, projectSession, sessionsLike, shareAt,
+  tradingOffsets, prepList, sessionDemand,
+} from './src/app/analytics/forecast';
+import type { ComparableBasis, Projection } from './src/app/analytics/forecast';
+import { describeBasis, describePace } from './src/app/analytics/tabs/PacePanel';
+import { basisFromKey, basisKey, prepPrintLines } from './src/app/inventory/PrepSheet';
 import { buildMovement, effectiveMovements, postMovements } from './src/app/lib/inventory';
 import {
   allEvents, costEntryIsCoherent, costsFiledAgainstEvent, costsForEvent, describeCostItems,
@@ -2557,6 +2564,272 @@ check('  the rest alphabetical', recipes.slice(1, 4), ['Beef Deluxe', 'Chicken B
   check('  stock bought unchanged',
     stockPurchasesValue(demoForStock.stockMovements, demoForStock.stockItems, 0, Number.MAX_SAFE_INTEGER), 205257);
   check('  shelf value unchanged', [Math.round(held.total * 100) / 100, held.uncosted], [33890.07, 1]);
+}
+
+/* ------------------------------------------------------ quantile (1E, Task 1) */
+// R-7: rank = (n − 1) × p over [1,2,3,4,5].
+//   p50: rank 2   → sorted[2] = 3
+//   p80: rank 3.2 → 4 + 0.2 × (5 − 4) = 4.2
+//   p0:  rank 0   → 1;  p100: rank 4 → 5
+check('quantile: [1..5] p50 = 3', quantile([1, 2, 3, 4, 5], 0.5), 3);
+check('quantile: [1..5] p80 = 4.2', quantile([1, 2, 3, 4, 5], 0.8), 4.2);
+check('quantile: [1..5] p0 = 1', quantile([1, 2, 3, 4, 5], 0), 1);
+check('quantile: [1..5] p100 = 5', quantile([1, 2, 3, 4, 5], 1), 5);
+// Unsorted input sorts first: [5,1,4,2,3] is the same sample.
+check('quantile: order of input does not matter', quantile([5, 1, 4, 2, 3], 0.8), 4.2);
+// Nearest-rank would give 4 at p80 — the staircase the doc comment rules out.
+check('  wrong answer (nearest rank 4) is not returned', quantile([1, 2, 3, 4, 5], 0.8) === 4, false);
+check('quantile: empty is null, not 0', quantile([], 0.5), null);
+
+/* --------------------------------------------------- pace (1E, Task 2) */
+// One shape, used five times a week apart (so every one shares a weekday):
+// two hours of trading, no pause, Rs 100 at 0:30, Rs 100 at 1:00, Rs 200 at
+// 1:30 — Rs 400 in all. Cumulative share at each quarter hour, marks 0..8:
+//   0:00 0 · 0:15 0 · 0:30 100/400 = .25 · 0:45 .25 · 1:00 200/400 = .5
+//   1:15 .5 · 1:30 400/400 = 1 · 1:45 1 · 2:00 1
+console.log('\nPace');
+{
+  const MINUTE_ = 60_000;
+  const WEEK = 7 * 24 * HOUR;
+  const paceSession = (id: string, startedAt: number, over: Partial<TradingSession> = {}): TradingSession => ({
+    id, name: id, status: 'ended', startedAt, endedAt: startedAt + 2 * HOUR,
+    ticketCounter: 0, pausedMs: 0, ...over,
+  });
+  const sale = (sid: string, n: number, at: number, rupees: number) => order({
+    id: `${sid}-${n}`, sessionId: sid, timestamp: at,
+    items: [line('a', 'Burger', rupees / 100, 100)], subtotal: rupees, total: rupees,
+  });
+  const shapeOrders = (sid: string, start: number) => [
+    sale(sid, 1, start + 30 * MINUTE_, 100),
+    sale(sid, 2, start + 60 * MINUTE_, 100),
+    sale(sid, 3, start + 90 * MINUTE_, 200),
+  ];
+  const past = [0, 1, 2, 3, 4].map(k => paceSession(`p${k}`, T + k * WEEK));
+  const pastOrders = past.flatMap(s => shapeOrders(s.id, s.startedAt));
+
+  check('pace: curve at each quarter hour', paceCurve(past[0], pastOrders)!.shares,
+    [0, 0, 0.25, 0.25, 0.5, 0.5, 1, 1, 1]);
+  check('pace: a live session has no curve', paceCurve({ ...past[0], status: 'active', endedAt: undefined }, pastOrders), null);
+  // A void is not takings: voiding the Rs 200 leaves 200, so 0:30 is 100/200.
+  const voided = pastOrders.map(o => (o.id === 'p0-3' ? { ...o, voidedAt: T } : o));
+  check('pace: a void is not in the curve', paceCurve(past[0], voided)!.shares[2], 0.5);
+  // 0:52:30 is halfway from 0:45 (.25) to 1:00 (.5): .375. A step would say .25.
+  check('pace: between marks is a straight line', shareAt([0, 0, 0.25, 0.25, 0.5], 52.5 * MINUTE_), 0.375);
+  check('  past the last mark it had finished', shareAt([0, 0.5, 1], 5 * HOUR), 1);
+
+  // Today: a week after the last, Rs 300 taken by 0:10, read at 1:00 of
+  // trading. Every curve is at .5 there, so each projects 300 ÷ .5 = 600 —
+  // twice the takings — and the band collapses to one figure.
+  const curves = paceCurves(past, pastOrders);
+  const liveStart = T + 5 * WEEK;
+  const today: TradingSession = {
+    id: 'live', name: 'Tonight', status: 'active', startedAt: liveStart, ticketCounter: 1, pausedMs: 0,
+  };
+  const todayOrders = [...pastOrders, sale('live', 1, liveStart + 10 * MINUTE_, 300)];
+  const at = (over: Partial<TradingSession>, now: number, list = [...past, today]) => projectSession({
+    live: { ...today, ...over }, orders: todayOrders, sessions: list, curves, now,
+  });
+  const p = at({}, liveStart + 60 * MINUTE_);
+  check('pace: 50% through a 50% curve projects 2×',
+    p.kind === 'projected' ? [p.p25, p.p50, p.p75] : p, [600, 600, 600]);
+  check('  "similar sessions were 50% done"', p.kind === 'projected' ? p.shareSoFar : p, 0.5);
+  check('  five on the same weekday', p.kind === 'projected' ? [p.basis.kind, p.comparables] : p, ['weekday', 5]);
+
+  // Four is not five: no projection, and it says how many it has.
+  check('pace: four comparables → none, with the count',
+    at({}, liveStart + 60 * MINUTE_, [...past.slice(0, 4), today]), { kind: 'tooFew', have: 4 });
+
+  // Paused for half an hour and resumed: at 1:30 on the wall clock it has
+  // traded 1:00, so it reads the curves at .5 and still projects 600. Reading
+  // them at 1:30 (wall clock) would find 1 and project 300 — the wrong answer.
+  const paused = at({ pausedMs: 30 * MINUTE_ }, liveStart + 90 * MINUTE_);
+  check('pace: a pause does not advance the mark',
+    paused.kind === 'projected' ? [paused.elapsedMs, paused.p50] : paused, [HOUR, 600]);
+  check('  wrong answer (wall clock, 300) is not it', paused.kind === 'projected' && paused.p50 === 300, false);
+  // Paused right now, since 1:00: the clock keeps running but trading does not.
+  const pausing = at({ status: 'paused', pausedAt: liveStart + 60 * MINUTE_ }, liveStart + 3 * HOUR);
+  check('  a pause in progress does not either', pausing.kind === 'projected' ? pausing.elapsedMs : pausing, HOUR);
+
+  // At 0:15 every curve is still at 0 — dividing by it is the error.
+  check('pace: too early to divide by a share', at({}, liveStart + 15 * MINUTE_).kind, 'tooEarly');
+  check('pace: nothing sold yet', projectSession({
+    live: today, orders: pastOrders, sessions: [...past, today], curves, now: liveStart + 60 * MINUTE_,
+  }).kind, 'noSales');
+
+  // A past session that paused overnight. Rs 100 at 0:30, a 10-hour pause
+  // from 1:00, Rs 300 at 11:30 on the wall clock, ended at 12:00. Gaps:
+  // 0:30, 11:00, 0:30 — the 10 hours fold into the 11-hour gap, so the second
+  // sale is at 11:30 − 10:00 = 1:30 of trading, and the curve is 2:00 long
+  // (9 marks). Counting the night would make it 12:00 long (49 marks).
+  const night = paceSession('night', T, { endedAt: T + 12 * HOUR, pausedMs: 10 * HOUR });
+  const nightOrders = [sale('night', 1, T + 30 * MINUTE_, 100), sale('night', 2, T + 11.5 * HOUR, 300)];
+  check('pace: the pause folds into the longest gap',
+    tradingOffsets(night, nightOrders.map(o => o.timestamp)), [30 * MINUTE_, 90 * MINUTE_]);
+  const nightCurve = paceCurve(night, nightOrders)!;
+  check('  so the curve is two hours, not twelve', nightCurve.shares.length, 9);
+  check('  and is .25 until 1:30, then done', [nightCurve.shares[5], nightCurve.shares[6]], [0.25, 1]);
+
+  // Tiers: three earlier days of this event are not enough, so the weekday
+  // tier (five) is used; with five event days, the event wins.
+  const eventDays = [5, 6, 7].map(k => paceSession(`e${k}`, T + k * WEEK + 24 * HOUR, { eventId: 'mkt' }));
+  check('comparables: 3 event days → weekday',
+    comparableSessions([...past, ...eventDays], { eventId: 'mkt', startedAt: liveStart }).basis.kind, 'weekday');
+  const moreDays = [8, 9].map(k => paceSession(`e${k}`, T + k * WEEK + 24 * HOUR, { eventId: 'mkt' }));
+  check('comparables: 5 event days → event',
+    comparableSessions([...past, ...eventDays, ...moreDays], { eventId: 'mkt', startedAt: liveStart }).basis.kind, 'event');
+  // Ten sessions, most recent eight, newest first.
+  const ten = [...past, ...eventDays, ...moreDays];
+  check('comparables: the newest eight', sessionsLike(ten, { kind: 'all' }).map(s => s.id),
+    ['e9', 'e8', 'e7', 'e6', 'e5', 'p4', 'p3', 'p2']);
+
+  // Break-even off the p50 curve, scaled through Rs 300 at 1:00 (share .5).
+  // Rs 450 needs share .5 × 450/300 = .75. The curve is .5 at 1:15 and 1 at
+  // 1:30, so .75 is halfway: 1:22:30 = 82.5 minutes of trading.
+  if (p.kind === 'projected') {
+    check('break-even: read off the p50 curve', breakEvenEta(p, 450), { kind: 'at', tradingMs: 82.5 * MINUTE_ });
+    check('  already covered', breakEvenEta(p, 250), { kind: 'passed' });
+    // Rs 700 needs share 1.17 — more than a whole day.
+    check('  more than the curve ever reaches', breakEvenEta(p, 700), { kind: 'unlikely' });
+  }
+}
+
+/* -------------------------------------------- the pace panel (1E, Task 3) */
+// The prompt's own example, as a projection: Rs 14,200 at 2h 40m (160 min),
+// the p50 curve 61% done, p25 Rs 20,000, p75 Rs 26,500, break-even Rs 18,400
+// crossing at a wall-clock instant the stub prints as "4:40 pm".
+console.log('\nPace panel');
+{
+  const projected: Projection = {
+    kind: 'projected', basis: { kind: 'weekday', day: 6 }, comparables: 8,
+    revenueSoFar: 14200, elapsedMs: 160 * 60_000, shareSoFar: 0.61,
+    p25: 20000, p50: 23000, p75: 26500, medianShares: [],
+  };
+  const clock = () => '4:40 pm';
+  const at = { kind: 'at' as const, tradingMs: 200 * 60_000 };
+  check('pace panel: the prompt\'s sentence', describePace(
+    { projection: projected, breakEven: { revenue: 18400, eta: at }, crossingAt: T }, clock),
+  ['Rs 14,200 so far, 2h 40m in.', 'Similar sessions were 61% done at this point.',
+    'Projected Rs 20,000 – 26,500.', 'Break-even Rs 18,400 — likely passed around 4:40 pm.']);
+  // A range, never a point: the p50 (Rs 23,000) is not what it says.
+  check('  wrong answer (a point) is not it', describePace(
+    { projection: projected, breakEven: null, crossingAt: null }, clock).some(l => l.includes('23,000')), false);
+  // Break-even blocked: the sentence is left out, not filled with a dash.
+  check('pace panel: blocked break-even is omitted', describePace(
+    { projection: projected, breakEven: null, crossingAt: null }, clock).length, 3);
+  // Paused: 200 − 160 = 40 minutes of trading still to go, no clock time.
+  check('pace panel: paused says trading time', describePace(
+    { projection: projected, breakEven: { revenue: 18400, eta: at }, crossingAt: null }, clock)[3],
+  'Break-even Rs 18,400 — likely passed after about 40m more trading.');
+  check('pace panel: fewer than five', describePace(
+    { projection: { kind: 'tooFew', have: 1 }, breakEven: null, crossingAt: null }, clock),
+  ['Need 5 similar sessions to project — have 1.']);
+  check('pace panel: basis in words', [
+    describeBasis({ kind: 'weekday', day: 6 }, 8), describeBasis({ kind: 'event', eventId: 'x' }, 5),
+    describeBasis({ kind: 'all' }, 8)],
+  ['8 recent Saturdays', '5 earlier days of this event', '8 recent sessions']);
+}
+
+/* ---------------------------------------------------- prep list (1E, Task 4) */
+// Five ended sessions. Burger sold 10 every time and ran out every time —
+// 3 of those 10 rung up past the shelf — so demand is 10 + 3 = 13 each time.
+// Fries sold 2, 4, 6, 8, 10. One Meal Deal (two burgers) each time.
+//   Burger: [13 ×5] → p50 13, p80 13.           Mean sales would say 10.
+//   Fries:  p50 rank 2 → 6; p80 rank 3.2 → 8 + .2 × 2 = 8.4 → 9;
+//           p95 rank 3.8 → 8 + .8 × 2 = 9.6 → 10.
+//   Deal:   1 each → 1.
+// Ingredients at p80: patty 13 + 2 × 1 = 15, have 6 → short 9;
+// bun 15, have 20 → short 0; potato 9 × 150 g = 1,350 g, have 1,000 → 350.
+console.log('\nPrep list');
+{
+  const prepMenu: MenuItem[] = [
+    { id: 'pb', name: 'Burger', price: 300, showInOrderMode: true, category: 'Burgers' },
+    { id: 'pf', name: 'Fries', price: 150, showInOrderMode: true, category: 'Sides' },
+    { id: 'pd', name: 'Meal Deal', price: 700, showInOrderMode: true, category: 'Deals',
+      dealItems: [{ menuItemId: 'pb', name: 'Burger', quantity: 2 }] },
+    { id: 'pw', name: 'Water', price: 50, showInOrderMode: true, category: 'Drinks' },
+  ];
+  const prepRecipes: MenuItemStockAssignment[] = [
+    { menuItemId: 'pb', stockItemId: 'pat', quantityPerItem: 1 },
+    { menuItemId: 'pb', stockItemId: 'bun', quantityPerItem: 1 },
+    { menuItemId: 'pf', stockItemId: 'pot', quantityPerItem: 150 },
+  ];
+  const prepShelf: StockItem[] = [
+    { id: 'pat', name: 'Patty', quantity: 6, unit: 'pcs', lowStockThreshold: 0, costPerUnit: 50 },
+    { id: 'bun', name: 'Bun', quantity: 20, unit: 'pcs', lowStockThreshold: 0, costPerUnit: 10 },
+    { id: 'pot', name: 'Potato', quantity: 1000, unit: 'g', lowStockThreshold: 0, costPerUnit: 0.1 },
+  ];
+  const DAYS = 24 * HOUR;
+  const prepSessions: TradingSession[] = [0, 1, 2, 3, 4].map(k => ({
+    id: `ps${k}`, name: `S${k}`, status: 'ended', startedAt: T + k * DAYS, endedAt: T + k * DAYS + 4 * HOUR,
+    ticketCounter: 3, pausedMs: 0,
+  }));
+  const prepOrders: Order[] = prepSessions.flatMap((s, k) => [
+    order({ id: `${s.id}-a`, sessionId: s.id, timestamp: s.startedAt + HOUR,
+      items: [{ ...line('pb', 'Burger', 10, 300), oversoldQuantity: 3 }] }),
+    order({ id: `${s.id}-b`, sessionId: s.id, timestamp: s.startedAt + HOUR,
+      items: [line('pf', 'Fries', 2 * (k + 1), 150), line('pd', 'Meal Deal', 1, 700)] }),
+    // A void is not demand: 50 burgers that never happened.
+    order({ id: `${s.id}-v`, sessionId: s.id, timestamp: s.startedAt + HOUR, voidedAt: T,
+      items: [line('pb', 'Burger', 50, 300)] }),
+  ]);
+  const prep = (p: number, basis: ComparableBasis = { kind: 'all' }) => prepList({
+    menuItems: prepMenu, assignments: prepRecipes, stockItems: prepShelf, orders: prepOrders,
+    sessions: prepSessions, basis, p,
+  });
+  const p80 = prep(0.8);
+  const rows = p80.kind === 'list' ? p80.items.map(r => [r.menuItem.name, r.typical, r.suggested]) : p80;
+  check('prep: items at p80', rows, [['Burger', 13, 13], ['Fries', 6, 9], ['Meal Deal', 1, 1]]);
+  // The item that sold out every time is prepped for more than it sold.
+  check('  sold out every time → more than it sold', p80.kind === 'list' && p80.items[0].suggested > 10, true);
+  check('  wrong answer (mean sales, 10) is not it', p80.kind === 'list' && p80.items[0].suggested === 10, false);
+  check('  water, never sold, is not on the list', p80.kind === 'list' && p80.items.some(r => r.menuItem.id === 'pw'), false);
+  check('prep: ingredients, short ones first',
+    p80.kind === 'list' ? p80.ingredients.map(r => [r.stockItem.name, r.needed, r.have, r.short]) : p80,
+    [['Patty', 15, 6, 9], ['Potato', 1350, 1000, 350], ['Bun', 15, 20, 0]]);
+  const fries = (p: number) => { const l = prep(p); return l.kind === 'list' ? l.items.find(r => r.menuItem.id === 'pf')!.suggested : null; };
+  check('prep: p50 / p80 / p95 for fries', [fries(0.5), fries(0.8), fries(0.95)], [6, 9, 10]);
+  check('  p95 suggests more than p50', (fries(0.95) ?? 0) > (fries(0.5) ?? 0), true);
+  // Five consecutive days cover five weekdays; the sixth day's is not one of them.
+  const unseen = new Date(T + 5 * DAYS).getDay();
+  check('prep: a weekday with no sessions → too few',
+    prep(0.8, { kind: 'weekday', day: unseen }), { kind: 'tooFew', basis: { kind: 'weekday', day: unseen }, have: 0 });
+  check('prep: demand counts the oversold once more', sessionDemand(prepOrders, 'ps0').get('pb'), 13);
+}
+
+/* ---------------------------------------------------- prep sheet (1E, Task 5) */
+console.log('\nPrep sheet');
+{
+  check('prep sheet: basis keys round-trip', [
+    basisFromKey(basisKey({ kind: 'all' })), basisFromKey(basisKey({ kind: 'weekday', day: 6 })),
+    basisFromKey(basisKey({ kind: 'event', eventId: 'evt:x' }))],
+  [{ kind: 'all' }, { kind: 'weekday', day: 6 }, { kind: 'event', eventId: 'evt:x' }]);
+  // What is printed, for a list of one item and two ingredients: the
+  // suggested figure, and a dash rather than "0 pcs" where nothing is short.
+  const printed = prepPrintLines({
+    kind: 'list', basis: { kind: 'all' }, sessions: 8,
+    items: [{ menuItem: { id: 'b', name: 'Burger', price: 1, showInOrderMode: true, category: 'x' }, typical: 11, suggested: 13 }],
+    ingredients: [
+      { stockItem: { id: 'p', name: 'Patty', quantity: 6, unit: 'pcs', lowStockThreshold: 0, costPerUnit: 1 }, needed: 13, have: 6, short: 7 },
+      { stockItem: { id: 'n', name: 'Bun', quantity: 20, unit: 'pcs', lowStockThreshold: 0, costPerUnit: 1 }, needed: 13, have: 20, short: 0 },
+    ],
+  }, 0.8, 'Recent sessions');
+  check('prep sheet: printed lines', printed, [
+    'For one service, like Recent sessions', 'p80 of 8 sessions', '', 'Burger: 13', '',
+    'INGREDIENTS (need / have / short)',
+    'Patty: 13 pcs / 6 pcs / 7 pcs',
+    'Bun: 13 pcs / 20 pcs / -']);
+  check('prep sheet: too few prints nothing', prepPrintLines({ kind: 'tooFew', basis: { kind: 'all' }, have: 2 }, 0.8, 'x'), []);
+  // On the demo: twelve ended sessions, so "Recent sessions" has its eight,
+  // and p95 asks for at least as much of everything as p50 — and more in all.
+  const demoPrep = (p: number) => {
+    const l = prepList({
+      menuItems: demoForStock.menuItems, assignments: demoForStock.stockAssignments,
+      stockItems: demoForStock.stockItems, orders: demoForStock.orders,
+      sessions: demoForStock.tradingSessions, basis: { kind: 'all' }, p,
+    });
+    return l.kind === 'list' ? l.items.reduce((n, r) => n + r.suggested, 0) : null;
+  };
+  check('prep: demo p95 total above p50 total', (demoPrep(0.95) ?? 0) > (demoPrep(0.5) ?? Infinity), true);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);

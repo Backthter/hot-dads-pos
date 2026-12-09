@@ -28,6 +28,8 @@ import {
   stockoutStats, throughput, totalsFor, tradingHours, voidStats,
 } from './metrics';
 import { eventGroups, sessionTradingHours } from '../lib/sessions';
+import { breakEvenEta, paceCurves, projectSession } from './forecast';
+import type { PaceView } from './tabs/PacePanel';
 import type { CostScope, DateRange, FinanceRow } from './metrics';
 import type {
   Category, CostAppliesTo, CostBasis, CostEntry, InventorySnapshot, MenuItem,
@@ -341,6 +343,39 @@ export function AnalyticsView(props: AnalyticsViewProps) {
 
   const be = useMemo(
     () => breakEven(current, scopedCosts, costScope, mix), [current, scopedCosts, costScope, mix]);
+
+  /**
+   * Every ended session's pace curve (1E). Depends on the orders and the
+   * sessions and nothing else — a past session's curve does not change with the
+   * time — so it is not keyed on `now`.
+   */
+  const curves = useMemo(() => paceCurves(sessions, orders), [sessions, orders]);
+  /** The session in scope, when it is still running: the only scope with pace. */
+  const liveScoped = resolved.scope.kind === 'session'
+    ? sessions.find(s => s.id === (resolved.scope as { id: string }).id && s.status !== 'ended') ?? null
+    : null;
+  /**
+   * How today is going. Keyed on `now`, because a projection is meant to move
+   * with how far through the session the reader is — convention 5's exception,
+   * and why the panel says *projection* on it.
+   */
+  const pace = useMemo((): PaceView | null => {
+    if (!liveScoped) return null;
+    const projection = projectSession({ live: liveScoped, orders, sessions, curves, now });
+    const target = be.blocked || be.revenue === null ? null : be.revenue;
+    if (projection.kind !== 'projected' || target === null) {
+      return { projection, breakEven: null, crossingAt: null };
+    }
+    const eta = breakEvenEta(projection, target);
+    return {
+      projection,
+      breakEven: { revenue: target, eta },
+      // Wall clock only while trading: a paused session's resumption is unknown.
+      crossingAt: eta.kind === 'at' && liveScoped.status === 'active'
+        ? now + (eta.tradingMs - projection.elapsedMs)
+        : null,
+    };
+  }, [liveScoped, orders, sessions, curves, now, be]);
 
   /**
    * The Finance table's rows.
@@ -683,6 +718,7 @@ export function AnalyticsView(props: AnalyticsViewProps) {
                 moneyHidden={lock.moneyHidden}
                 tradingHours={resolved.tradingHours}
                 sessionScoped={resolved.sessionScoped}
+                pace={pace}
                 onOpenInventory={props.onOpenInventory}
                 onOpenCosts={() => setSub('costs')}
                 onOpenExplainer={() => setSub('explainer')}

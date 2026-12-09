@@ -471,6 +471,62 @@ use it or delete it.
 
 ---
 
+## A session's pauses are stored as a total, not as times
+
+**Found:** 1E · **Take it:** unassigned — only if the pace band proves wrong in use
+**Where:** `TradingSession.pausedMs` / `pausedAt` in `src/app/types.ts`;
+`pauseSession` and `resumeSession` in `src/app/lib/sessions.ts` bank the length
+and forget the moment. `tradingOffsets` in `src/app/analytics/forecast.ts`
+works around it.
+
+**What happens if it is not fixed:** a past session's pace curve has to *guess*
+where its pauses were. It folds the paused total into the longest gaps between
+orders, which is right for the overnight gap of a two-day market and for a lunch
+break with no sales in it. It is wrong when a session paused during a stretch
+that was not its longest gap — a short pause in a busy afternoon of a session
+that also had a long quiet spell — and the curve is then shifted by the pause's
+length around that point. Fixing it is a pause log (`{ at, ms }[]` on the
+session, a JSON column) and `tradingOffsets` reading it when present; old
+sessions keep the guess.
+
+---
+
+## Prep demand counts an oversold unit twice, and a walk-away not at all
+
+**Found:** 1E · **Take it:** the owner decides
+**Where:** `sessionDemand` in `src/app/analytics/forecast.ts`;
+`linkOversellsToOrder` in `src/app/state/useOrders.ts`; the sold-out prompt's
+*Cancel* in `src/app/components/StockNotices.tsx`.
+
+**What this is:** the brief's `demand = unitsSold + oversoldQuantity` (1E, D4)
+was written as though an oversold unit were a customer turned away. Here it is a
+unit **sold** after the shelf said it was out — it is in `quantity` as well — so
+the formula counts it twice. That is built as written and argued in ADR-036: the
+extra count stands in for the customer who would have walked had the shelf
+really been empty. The customers who did walk, by pressing *Cancel* on the
+sold-out prompt, are not recorded anywhere.
+
+**What happens if it is not fixed:** items that keep running out are prepped for
+one more per oversell than they sold, which is the direction the brief wanted.
+The alternative is `quantity` alone, plus a logged cancellation as the turned-away
+demand. Either is one line in `sessionDemand`.
+
+---
+
+## The pace band's widest tier mixes evenings with market days
+
+**Found:** 1E · **Take it:** nothing to take unless it misleads in use
+**Where:** `comparableSessions` in `src/app/analytics/forecast.ts`.
+
+**What this is:** when neither the event nor the weekday has five sessions, the
+band is drawn from the newest eight of everything. On the demo, a four-hour
+Tuesday evening is then compared with nine-hour market days, and the band is
+wide (about Rs 23,000 – 31,500 at 7 pm). That is the band being honest about
+having little to go on, not a defect; it narrows as same-weekday history
+accumulates.
+
+---
+
 ## Actual food cost fell for periods containing positive corrections
 
 **Found:** 1A · **Take it:** nothing to take — recorded so it is not mistaken

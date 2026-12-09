@@ -552,6 +552,15 @@ that ingredient, when one was identifiable. Oversells logged while a cart was
 being built are attached to the resulting order at checkout, and the count is
 stamped onto the line as `CartItem.oversoldQuantity`.
 
+The prompt can be told **not to ask again for this item**. The mute is held in
+memory, and an item leaves it the first time it is in stock again; a muted add
+still logs the oversell, exactly as *Add anyway* does, because that is the
+demand the prep list reads.
+
+An oversold unit was sold: it is inside the line's `quantity` as well as its
+`oversoldQuantity`. Prep demand adds the two, counting it twice on purpose
+(ADR-036).
+
 ---
 
 ## Inventory snapshot
@@ -802,3 +811,29 @@ For a **date scope**, trading hours are the number of distinct clock hours in
 which anything sold at all, because there is nothing better to go on.
 
 Both are live figures and both take `now` explicitly (ADR-009).
+
+---
+
+## Pace and prep
+
+`src/app/analytics/forecast.ts` · ADR-035, ADR-036
+
+Two forecasts, kept apart because they answer different questions.
+
+**Pace** — *how is today going*. A **pace curve** is an ended session's
+cumulative share of its final net revenue at each quarter hour of trading time.
+A live session is compared with **comparable sessions**: the same event's
+earlier days, else the same weekday, else all — the first tier with at least
+five, the newest eight. The projection is a **band**, p25 – p75 of takings so far
+÷ each curve's share at this point. It is a projection, moving with the clock,
+and never a target. Finance shows it for a session that has not ended.
+
+**Prep** — *how much do I bring*. **Demand** is `quantity + oversoldQuantity`
+per item per session. The **prep list** suggests the chosen quantile (p80 by
+default) of demand over sessions like the next one, rounded up, and rolls it up
+to ingredients against the shelf. It is a target: the same history gives the
+same list whenever it is read. Shelf → *Prep list*.
+
+A session's pauses are stored as a total, so a past curve places them in its
+longest gaps between orders (`tradingOffsets`); a live session's elapsed trading
+time is exact (`sessionTradingMs`).
