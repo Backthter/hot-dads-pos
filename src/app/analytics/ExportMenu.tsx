@@ -92,6 +92,8 @@ export function ExportMenu(props: ExportMenuProps) {
             variant="secondary"
             onClick={toggle}
             active={open}
+            iconOnlyBelowLg
+            aria-label="Export"
             data-export-menu
             icon={<Download size={18} />}
             trailing={

@@ -294,6 +294,10 @@ export function NavTabs({ children }: { children: ReactNode }) {
  */
 export function OrdersTabs({ children }: { children?: ReactNode }) {
   const { view, navigate } = useNavigation();
+  // Each tab wears its own screen's colour, not the screen you are on: the lit
+  // pill is teal on Take order and blue on All orders, and hovering the other
+  // tab already shows the colour you are about to land in. The merge keeps both
+  // identities rather than repainting one screen in the other's colour.
   return (
     <NavTabs>
       <NavTab
@@ -301,6 +305,7 @@ export function OrdersTabs({ children }: { children?: ReactNode }) {
         onClick={() => navigate('orderMode')}
         icon={<ShoppingCart size={19} />}
         label="Take order"
+        tone={SECTION_COLOR.order}
         groupId="orders"
         data-orders-tab="take"
       />
@@ -309,6 +314,7 @@ export function OrdersTabs({ children }: { children?: ReactNode }) {
         onClick={() => navigate('allOrders')}
         icon={<ReceiptText size={19} />}
         label="All orders"
+        tone={SECTION_COLOR.orders}
         groupId="orders"
         data-orders-tab="all"
       />
