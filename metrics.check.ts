@@ -19,7 +19,9 @@ import {
 import type { ComparableBasis, Projection } from './src/app/analytics/forecast';
 import { describeBasis, describePace } from './src/app/analytics/tabs/PacePanel';
 import { basisFromKey, basisKey, prepPrintLines } from './src/app/inventory/PrepSheet';
-import { buildMovement, effectiveMovements, postMovements } from './src/app/lib/inventory';
+import {
+  buildMovement, effectiveMovements, formatBase, formatWithPortion, parseQuantity, pluralLabel, postMovements,
+} from './src/app/lib/inventory';
 import {
   allEvents, costEntryIsCoherent, costsFiledAgainstEvent, costsForEvent, describeCostItems,
   describeCostTarget, endSession, eventGroups, eventStatus, needsRefiling, pauseSession,
@@ -2884,6 +2886,49 @@ console.log('\nIdle cutoff');
     order({ id: 'w', sessionId: 'j', timestamp: T + 230 * M }),
   ], T + 30 * HOUR);
   check('idle: by session, a void counts as activity', many.map(s => s.endedAt), [T + 150 * M, T + 4 * HOUR]);
+}
+
+/* ------------------------------------------------- Phase 2: units, portions */
+{
+  console.log('\nPhase 2 — parseQuantity, one field for every unit');
+  // 1.5 × 1000 = 1500 g.
+  check('qty: "1.5kg" on a g item → 1500', parseQuantity('1.5kg', 'g'), { base: 1500, unit: 'kg' });
+  check('qty: "1.5 KG" — any case, any spacing', parseQuantity('1.5 KG', 'g'), { base: 1500, unit: 'kg' });
+  check('qty: "500" on a g item is grams', parseQuantity('500', 'g'), { base: 500, unit: 'g' });
+  // 2 × 1000 = 2000 ml.
+  check('qty: "2 L" on an ml item → 2000', parseQuantity('2 L', 'ml'), { base: 2000, unit: 'L' });
+  check('qty: "250 ml" stays 250', parseQuantity('250 ml', 'ml'), { base: 250, unit: 'ml' });
+  check('qty: "12" on a pcs item is pieces', parseQuantity('12', 'pcs'), { base: 12, unit: 'pcs' });
+  const mismatch = parseQuantity('2 kg', 'pcs');
+  check('qty: "2 kg" on a pcs item is an error', 'error' in mismatch, true);
+  check('  and the error names the mismatch', 'error' in mismatch && /pcs/.test(mismatch.error) && /kg/.test(mismatch.error), true);
+  // The wrong answer: 2 × 1000 read as pieces.
+  check('  wrong answer (2000 pcs) is not it', 'base' in mismatch && mismatch.base === 2000, false);
+  check('qty: "abc" is an error', 'error' in parseQuantity('abc', 'g'), true);
+  check('qty: "0" is zero, not an error', parseQuantity('0', 'g'), { base: 0, unit: 'g' });
+  check('qty: "-5" is an error', 'error' in parseQuantity('-5', 'g'), true);
+  check('qty: "" is an error (nothing typed)', 'error' in parseQuantity('', 'g'), true);
+  check('qty: "3 furlongs" is an error', 'error' in parseQuantity('3 furlongs', 'g'), true);
+  check('qty: "1,500 g" reads the separator', parseQuantity('1,500 g', 'g'), { base: 1500, unit: 'g' });
+  // A 130 g patty: 2 × 130 = 260 g; the label in either number.
+  const patty = { label: 'patty', size: 130 };
+  check('qty: "2 patties" with a 130 g portion → 260', parseQuantity('2 patties', 'g', patty), { base: 260, unit: 'patty' });
+  check('qty: "1 Patty" → 130', parseQuantity('1 Patty', 'g', patty), { base: 130, unit: 'patty' });
+  check('qty: "2 patties" with no portion is an error', 'error' in parseQuantity('2 patties', 'g'), true);
+  check('formatBase: 1500 g reads "1,500 g"', formatBase(1500, 'g'), '1,500 g');
+  check('formatBase: kg is shown as its base', formatBase(2000, 'kg'), '2,000 g');
+
+  console.log('\nPhase 2 — formatWithPortion, a lens on the shelf');
+  // 4200 / 130 = 32.31 → floor 32. Rounding would also give 32; 4250 / 130
+  // = 32.69 separates them: floor 32, round 33.
+  check('portion: 4200 g of 130 g patties', formatWithPortion(4200, 'g', patty), 'about 32 patties');
+  check('portion: 4250 g floors to 32 (round says 33)', formatWithPortion(4250, 'g', patty), 'about 32 patties');
+  // 130 / 130 = 1 exactly — singular.
+  check('portion: exactly one is singular', formatWithPortion(130, 'g', patty), 'about 1 patty');
+  check('portion: none set → null', formatWithPortion(4200, 'g'), null);
+  check('portion: a pcs item never shows one', formatWithPortion(12, 'pcs', { label: 'bun', size: 1 }), null);
+  check('plural: slice, patty, box',
+    [pluralLabel('slice'), pluralLabel('patty'), pluralLabel('box')], ['slices', 'patties', 'boxes']);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
