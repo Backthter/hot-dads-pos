@@ -1,10 +1,10 @@
 # Where this is
 
-**Now:** Phase 6 — The Excel export, in `plan/V1-REMAINING-PROMPT.md`. Phase 5 is complete (`phases/PHASE-5-FIVE-MENUS-TO-FOUR.md`)
+**Now:** Phase 7 — Visual direction, in `plan/V1-REMAINING-PROMPT.md`. Phase 6 is complete (`phases/PHASE-6-EXCEL-EXPORT.md`)
 **Default branch:** `master`
-**Checks:** 758 in `metrics.check.ts`, all passing — Phase 5 added 4. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
+**Checks:** 798 in `metrics.check.ts`, all passing — Phase 6 added 40. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
 writes a `package-lock.json` and flattens the layout.
-**Next ADR:** 042 — `02-DECISIONS.md` ends at ADR-041 (Orders is one section with two screens, Phase 5)
+**Next ADR:** 043 — `02-DECISIONS.md` ends at ADR-042 (The export is behind the lock, Phase 6)
 
 This page is an index of plans, not a plan. One line per phase. If it takes ten
 minutes to read, it has stopped doing its job.
@@ -35,6 +35,7 @@ Updated by every phase, as part of that phase's work.
 | **3** | The grill counts patties, not tickets — a ticket's load from the tally, capacity as patties that fit; a ticket that does not fit whole puts on what fits and shows *2/3 on*; the target says why instead of greying out | 039 |
 | **4** | Deals show their contents inline and *Sold separately* as text, never written into the price; a category's `+` opens an add row there; Enter closes a form, Shift+Enter keeps it; the category drag is a draft with a lifted copy, committed on Done as one undo | 040 |
 | **5** | Order Mode and All Orders are one Orders section with *Take order* and *All orders* tabs, each in its own colour; Home has four tiles; the bar is back · Home · tabs │ undo · redo · title, flat, with no quick-swap button | 041 |
+| **6** | Export asks for the revenue PIN; a third workbook, the Sales report — a sheet per month (per day for a session), totals as formulas, blanks not zeros, rupee format and filters; the summary's break-even takes the sales mix | 042 |
 
 ## Next
 
@@ -42,7 +43,6 @@ Updated by every phase, as part of that phase's work.
 
 | | | |
 |---|---|---|
-| **6** | The Excel export | a sales report with chronological sheets, real formulas, and the revenue lock applied |
 | **7** | Visual direction | blacker blacks; bloom under interactive controls; lift on hover |
 
 Then V2 — see `plan/V2-COMMERCIAL.md`.

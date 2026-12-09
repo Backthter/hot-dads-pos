@@ -54,12 +54,16 @@ import { formatTicket } from './src/print/printTicket';
 import { pickerOrder } from './src/app/inventory/StockPicker';
 import { recipeOrder } from './src/app/inventory/AssignScreen';
 import { inventoryCaption, ordersCaption } from './src/app/components/HomeScreen';
+import * as XLSX from 'xlsx';
+import { buildSalesReportWorkbook, buildSummaryWorkbook } from './src/app/analytics/workbook';
+import { RUPEE_FORMAT, salesReportSheets, type SalesReportInput } from './src/app/analytics/salesReport';
 import { takeOffRefusal } from './src/app/inventory/ItemSheet';
 import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
 import { resolveScope, type Scope } from './src/app/analytics/scope';
 import {
-  DEFAULT_TAB, TABS, lockFor, migrateTabId, resolveLock, type HistorySource,
+  DEFAULT_TAB, EXPORT_LOCK, TABS, afterExportPin, lockFor, migrateTabId, resolveLock,
+  type HistorySource,
 } from './src/app/analytics/tabs/model';
 import {
   categoryIndex, matchesSearch, parseSearch, searchHaystack, sessionIndex,
@@ -3128,6 +3132,177 @@ console.log('\nIdle cutoff');
   check('orders tile: no session, empty board', ordersCaption(null, 0), 'Take an order');
   // The wrong answer is a line about nothing: '… · 0 on the board'.
   check('  wrong answer (0 on the board) is not it', ordersCaption(null, 0).includes('0 on the board'), false);
+}
+
+/* --------------------------- Phase 6: the workbook's break-even (D5) */
+{
+  console.log('\nPhase 6 — the summary workbook breaks even where the screen does');
+  // One order: 2 Burger at Rs 500 (cost 200) and 2 Coke at Rs 100 (cost 40).
+  //   net revenue 1,000 + 200 = 1,200; COGS 400 + 80 = 480; 4 units.
+  // Costs: a Rs 600 pitch (per-session) and a Rs 50 box on burgers only
+  // (per-unit, targeted at the Burger).
+  //   average price 1,200 / 4 = 300; ingredients 300 × 480/1,200 = 120 a unit.
+  //   With the mix the box reaches 2 of 4 units: 50 × 2/4 = 25 a unit.
+  //     contribution 300 − 120 − 25 = 155; break-even 600 × 300/155 = 1,161.29.
+  //   Without it (the old workbook) the box rides every unit: 50.
+  //     contribution 300 − 120 − 50 = 130; break-even 600 × 300/130 = 1,384.62.
+  const wbMenu: MenuItem[] = [
+    { id: 'wb-burger', name: 'Burger', price: 500, showInOrderMode: true, category: 'Food' },
+    { id: 'wb-coke', name: 'Coke', price: 100, showInOrderMode: true, category: 'Drinks' },
+  ];
+  const wbCategories: Category[] = [
+    { id: 'cat-food', name: 'Food', order: 0 },
+    { id: 'cat-drinks', name: 'Drinks', order: 1 },
+  ];
+  const wbOrders = [order({
+    id: 'wb1',
+    items: [line('wb-burger', 'Burger', 2, 500, 200), line('wb-coke', 'Coke', 2, 100, 40)],
+    subtotal: 1200, total: 1200,
+  })];
+  const wbCosts = [
+    cost({ id: 'wb-pitch', amount: 600, basis: 'per-session' }),
+    cost({ id: 'wb-box', amount: 50, basis: 'per-unit', appliesTo: { kind: 'items', ids: ['wb-burger'] } }),
+  ];
+  const wbRange = resolveRange('all', undefined, T + HOUR);
+  const bytes = buildSummaryWorkbook({
+    range: wbRange, orders: wbOrders, menuItems: wbMenu, menuCategories: wbCategories,
+    stockItems: [], assignments: [], movements: [], snapshots: [], oversells: [],
+    sessions: [], events: [], costs: wbCosts, taxEnabled: false, generatedAt: T + HOUR,
+  });
+  const kpis = XLSX.utils.sheet_to_json<{ Metric: string; Value: unknown }>(
+    XLSX.read(bytes, { type: 'array' }).Sheets.KPIs);
+  const beCell = kpis.find(r => r.Metric === 'Break-even revenue')?.Value;
+  check('workbook break-even: by hand, 1,161.29', beCell, 1161.29);
+  const onScreen = breakEven(totalsFor(wbOrders), costSummary(wbCosts), 'range',
+    salesMix(itemPerformance(wbOrders, wbMenu, wbRange), wbMenu, wbCategories));
+  check("  equals the screen's breakEven with the mix", beCell, Math.round(onScreen.revenue! * 100) / 100);
+  // The regression: the workbook as it was, with no mix, said 1,384.62.
+  check('  wrong answer (1,384.62, the box on every unit) is not it', beCell === 1384.62, false);
+  check('  and that wrong answer is what no mix gives',
+    Math.round(breakEven(totalsFor(wbOrders), costSummary(wbCosts)).revenue! * 100) / 100, 1384.62);
+}
+
+/* -------------------------------------- Phase 6: the Sales report (D1, D2, D6) */
+{
+  console.log('\nPhase 6 — the Sales report: sheets by period, totals as formulas');
+  // Local dates, so the sheet names hold in any zone.
+  const at = (m: number, d: number, h: number, min = 0) => new Date(2026, m - 1, d, h, min).getTime();
+  const burger = (qty: number) => line('wb-burger', 'Burger', qty, 500, 200);
+  const coke = (qty: number) => line('wb-coke', 'Coke', qty, 100);
+  const srMenu: MenuItem[] = [
+    { id: 'wb-burger', name: 'Burger', price: 500, showInOrderMode: true, category: 'Food' },
+    { id: 'wb-coke', name: 'Coke', price: 100, showInOrderMode: true, category: 'Drinks' },
+  ];
+  // a1  3 Aug 12:00  2 Burger, costed 200 each  → net 1,000, cost 400, profit 600
+  // a2  3 Aug 13:30  1 Coke, no cost on file    → net 100, cost and profit blank
+  // a3 17 Aug 18:00  1 Burger, Rs 50 off        → net 450, cost 200, profit 250
+  // v1 17 Aug 19:00  voided                     → in no sheet
+  // s1  2 Sep 12:00  2 Coke, no cost            → net 200, cost blank
+  const srOrders = [
+    order({ id: 'a1', orderNumber: '01', items: [burger(2)], subtotal: 1000, total: 1000, timestamp: at(8, 3, 12), paid: 'cash' }),
+    order({ id: 'a2', orderNumber: '02', items: [coke(1)], subtotal: 100, total: 100, timestamp: at(8, 3, 13, 30), paid: 'transfer' }),
+    order({ id: 'a3', orderNumber: '03', items: [burger(1)], subtotal: 500, discountAmount: 50, total: 450, timestamp: at(8, 17, 18), paid: 'cash' }),
+    order({ id: 'v1', orderNumber: '04', items: [burger(1)], subtotal: 500, total: 500, timestamp: at(8, 17, 19), voidedAt: at(8, 17, 19, 5) }),
+    order({ id: 's1', orderNumber: '05', items: [coke(2)], subtotal: 200, total: 200, timestamp: at(9, 2, 12), paid: 'cash' }),
+  ];
+  const srInput = (kind: SalesReportInput['scope']['kind']): SalesReportInput => ({
+    scope: {
+      kind, label: 'Test', range: { start: at(8, 1, 0), end: at(10, 1, 0), label: 'Test' },
+      orders: srOrders,
+      // Rs 4 a ticket over the 4 live tickets: 4 × 4 = 16.
+      costs: [cost({ id: 'sr-bags', amount: 4, basis: 'per-order', note: 'Bags', timestamp: at(8, 3, 9) })],
+    },
+    menuItems: srMenu, menuCategories: [], stockItems: [], movements: [], sessions: [], events: [],
+    generatedAt: at(10, 1, 9),
+  });
+  const sheets = salesReportSheets(srInput('range'));
+  const sheet = (name: string) => sheets.find(s => s.name === name)!.rows;
+  check('sales report: a date scope → a sheet per month',
+    sheets.map(s => s.name), ['Summary', '2026-08', '2026-09', 'By item', 'Stock', 'Costs']);
+  const aug = sheet('2026-08');
+  // header, a1, a2, 3 Aug total, a3, 17 Aug total, month total = 7 rows.
+  check('  August: 7 rows — 3 orders, 2 day totals, a month total, a header', aug.length, 7);
+  check('  the voided order is in no row', aug.some(r => r[2] === '04'), false);
+  // Column I is net revenue. 3 Aug: 1,000 + 100 = 1,100, over rows 2–3.
+  check('  3 Aug total: SUM(I2:I3) = 1,100', aug[3][8], { t: 'n', v: 1100, f: 'SUM(I2:I3)' });
+  // The month total adds the two day totals, rows 4 and 6: 1,100 + 450 = 1,550.
+  check('  month total: SUM(I4,I6) = 1,550', aug[6][8], { t: 'n', v: 1550, f: 'SUM(I4,I6)' });
+  // The regression: a baked number in the total cell, which would not move
+  // when a row is deleted.
+  check('  wrong answer (a baked number) is not it', typeof aug[6][8] === 'number', false);
+  // And the other wrong total: SUM over the whole column counts each order
+  // twice — once itself, once in its day — 1,550 × 2 = 3,100.
+  check('  wrong answer (3,100, the column summed whole) is not it', (aug[6][8] as { v: number }).v === 3100, false);
+  // Column L is cost. 3 Aug: 400 + blank = 400 — the blank is not a zero.
+  check('  3 Aug cost: the costed order only, 400', aug[3][11], { t: 'n', v: 400, f: 'SUM(L2:L3)' });
+  const sep = sheet('2026-09');
+  // 2 Sep's only order has no cost: its total is blank (D6), not a formula
+  // that comes to 0.
+  check('  2 Sep cost total: blank, not 0', sep[2][11], null);
+  check('  and the September month total for cost: blank', sep[3][11], null);
+  // Summary: net revenue across both months, 1,550 + 200 = 1,750.
+  const net = sheet('Summary').find(r => r[0] === 'Net revenue')![1];
+  check("  summary net revenue: SUM('2026-08'!I7,'2026-09'!I4) = 1,750", net,
+    { t: 'n', v: 1750, f: "SUM('2026-08'!I7,'2026-09'!I4)" });
+  // Cost only where a month holds one: September's is blank, so it is left out.
+  const srCost = sheet('Summary').find(r => r[0] === 'Cost (costed lines only)')![1];
+  check("  summary cost: August's alone, 600", srCost, { t: 'n', v: 600, f: "SUM('2026-08'!L7)" });
+  // By item, August: Burger 2 + 1 = 3 units (the void is out); Coke is uncosted.
+  const augItems = sheet('By item').filter(r => r[0] === '2026-08');
+  check('  by item: Burger, 3 units in August', augItems.find(r => r[1] === 'Burger')![3], 3);
+  check('  by item: Coke has no cost on file → blank', augItems.find(r => r[1] === 'Coke')![5], null);
+  // Costs: Rs 4 × 4 live tickets = 16.
+  check('  costs: the bags, Rs 4 × 4 tickets = 16', sheet('Costs')[1][5], 16);
+  check('  costs: the basis total is a formula', sheet('Costs')[2][5], { t: 'n', v: 16, f: 'SUM(F2:F2)' });
+  // A session or an event: a sheet per day.
+  check('sales report: a session → a sheet per day',
+    salesReportSheets(srInput('session')).map(s => s.name),
+    ['Summary', '2026-08-03', '2026-08-17', '2026-09-02', 'By item', 'Stock', 'Costs']);
+  // Written and read back: the total cell carries its formula into the file.
+  const book = XLSX.read(buildSalesReportWorkbook(srInput('range')), { type: 'array' });
+  check('  written: August I7 carries SUM(I4,I6)', book.Sheets['2026-08'].I7?.f, 'SUM(I4,I6)');
+  check('  written: September L3 is absent, not 0', book.Sheets['2026-09'].L3, undefined);
+
+  // Formatting (D3): what 0.18.5 can write — the rupee format and filters.
+  // Read back with cellNF, which keeps each cell's number format as `z`.
+  const fmt = XLSX.read(buildSalesReportWorkbook(srInput('range')), { type: 'array', cellNF: true });
+  const augWs = fmt.Sheets['2026-08'];
+  check('formatting: the rupee format is Rs and thousands, no paise', RUPEE_FORMAT, '"Rs "#,##0');
+  check('  an order\'s net revenue (I2) is rupees', augWs.I2?.z, RUPEE_FORMAT);
+  check('  the month total (I7) is rupees, and still a formula', [augWs.I7?.z, augWs.I7?.f], [RUPEE_FORMAT, 'SUM(I4,I6)']);
+  // Column F is units. The wrong answer is 2 burgers shown as "Rs 2".
+  check('  units (F2) are not rupees', augWs.F2?.z === RUPEE_FORMAT, false);
+  // The header is text, and stays text (cellNF reads an unformatted cell as
+  // "General").
+  check('  the header (I1) is not formatted', augWs.I1?.z, 'General');
+  // Displayed, 1,550 reads as Rs 1,550.
+  check('  and it reads Rs 1,550', augWs.I7?.w, 'Rs 1,550');
+  // Header plus 6 rows, columns A–M: A1:M7.
+  check('  August has filter buttons over A1:M7', augWs['!autofilter'], { ref: 'A1:M7' });
+  const sumWs = fmt.Sheets['Summary'];
+  // Summary rows 1-based: 7 Orders, 8 Items, 11 Net revenue. Orders and Items
+  // are counts; the wrong answer is "Rs 4" orders.
+  check('  summary: Orders and Items are counts, not rupees',
+    [sumWs.B7?.z === RUPEE_FORMAT, sumWs.B8?.z === RUPEE_FORMAT], [false, false]);
+  check('  summary: Net revenue is rupees', sumWs.B11?.z, RUPEE_FORMAT);
+  check('  summary has no filter buttons', sumWs['!autofilter'], undefined);
+  check('  costs: the amount column is rupees', fmt.Sheets['Costs'].F2?.z, RUPEE_FORMAT);
+}
+
+/* ------------------------------------------- Phase 6: the export and the lock (D4) */
+{
+  console.log('\nPhase 6 — Export is behind the revenue lock');
+  // Every workbook has takings in it, so locked hides the whole menu.
+  check('export: locked → the menu is hidden', resolveLock(EXPORT_LOCK, true).hidden, true);
+  check('  unlocked → it opens', resolveLock(EXPORT_LOCK, false).hidden, false);
+  // The render right after the tap: pad not up yet, still locked. That is
+  // not a cancel — the pad has not been seen.
+  check('  just tapped, pad not up yet → wait', afterExportPin(false, false, true), 'wait');
+  check('  pad up → wait', afterExportPin(true, true, true), 'wait');
+  check('  PIN given (unlocked, pad gone) → open the menu', afterExportPin(true, false, false), 'open');
+  // The regression: a closed pad read as permission — a workbook with
+  // revenue in it and no PIN.
+  check('  pad closed, still locked → cancel, nothing exported', afterExportPin(true, false, true), 'cancel');
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);

@@ -98,6 +98,8 @@ export interface AnalyticsViewProps {
   onDismissCostBasisNotice: () => void;
   taxEnabled: boolean;
   revenueLocked: boolean;
+  /** Whether the PIN pad is up — Export waits on it (ADR-042). */
+  pinPadOpen: boolean;
   onUnlockRevenue: () => void;
   onOpenInventory: () => void;
 }
@@ -184,7 +186,7 @@ function useStableRange(next: DateRange): DateRange {
 export function AnalyticsView(props: AnalyticsViewProps) {
   const {
     orders, menuItems, menuCategories, stockItems, assignments, movements, snapshots, oversells,
-    sessions: storedSessions, events, costs, revenueLocked, onUnlockRevenue,
+    sessions: storedSessions, events, costs, revenueLocked, pinPadOpen, onUnlockRevenue,
   } = props;
 
   // Sticky, so leaving for Inventory and coming back returns you to the tab
@@ -639,6 +641,16 @@ export function AnalyticsView(props: AnalyticsViewProps) {
    */
   const lock = resolveLock(lockFor(tab, historySource), revenueLocked);
 
+  // The Sales report's period: what the screen is showing, from the stabilised
+  // lists so the menu is not handed a new object on every tick.
+  const reportScope = useMemo(() => ({
+    kind: resolved.scope.kind,
+    label: resolved.label,
+    range,
+    orders: scopedOrders,
+    costs: scopedEntries,
+  }), [resolved.scope.kind, resolved.label, range, scopedOrders, scopedEntries]);
+
   return (
     <div className="flex flex-col h-full min-h-0">
       {/* The screen's own tabs live in the permanent bar rather than under it,
@@ -666,6 +678,7 @@ export function AnalyticsView(props: AnalyticsViewProps) {
           <ExportMenu
             orders={orders}
             menuItems={menuItems}
+            menuCategories={menuCategories}
             stockItems={stockItems}
             assignments={assignments}
             movements={movements}
@@ -675,6 +688,10 @@ export function AnalyticsView(props: AnalyticsViewProps) {
             events={events}
             costs={costs}
             taxEnabled={props.taxEnabled}
+            reportScope={reportScope}
+            revenueLocked={revenueLocked}
+            pinPadOpen={pinPadOpen}
+            onUnlockRevenue={onUnlockRevenue}
           />
           {resolved.sessionScoped && (
             <Tooltip label="Count the stock you bought since you last traded as a cost of this one. Off, only the ingredients actually eaten are counted.">

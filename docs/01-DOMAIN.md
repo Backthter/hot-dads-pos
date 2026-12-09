@@ -700,9 +700,10 @@ Both pickers are hierarchical as of 1C-ii-b, and an event shows the sessions it
 contains in each. What differs is only which events appear at all.
 
 One consequence worth knowing: `ScopePicker` shows **no money**. It renders in
-the nav slot, which is outside the revenue lock — the same gap the export menu
-sits in — so per-session takings there would hand every figure the lock hides to
-a user with no PIN. Dates and counts only, until Phase 6 closes that gap.
+the nav slot, which is outside the revenue lock, so per-session takings there
+would hand every figure the lock hides to a user with no PIN. Dates and counts
+only. Phase 6 closed the export menu's half of that gap with a lock of its own
+(ADR-042) and left the slot open; see `OPEN.md`.
 
 ---
 
@@ -817,6 +818,26 @@ an item that never oversold, `0` for one that did but not in this period.
 
 A deal carries its whole price; its components carry the units. Add-ons and deal
 lines are rows like any other.
+
+---
+
+## The exports (Phase 6, ADR-042)
+
+`buildDataWorkbook` · `buildSummaryWorkbook` · `buildSalesReportWorkbook` in
+`src/app/analytics/workbook.ts` · `salesReportSheets` in `salesReport.ts` ·
+Analytics · **Export**
+
+Three workbooks, all behind the revenue PIN — every one carries takings.
+
+- **Every record** and **Worked-out summary** always cover everything on
+  record, whatever the screen shows: a file opened weeks later should not
+  depend on a filter nobody remembers.
+- The **Sales report** covers **the period on screen**, and says which on its
+  first sheet. A sheet per month, or per day for a session or an event, with
+  the orders down it, a total under each day and a month total; then *By item*,
+  *Stock* and *Costs*. Its totals are **formulas** — delete a row in Excel and
+  they move — and a total over nothing but blanks is blank, not 0. Voided
+  orders are in none of its sheets.
 
 ---
 

@@ -29,33 +29,30 @@ Ordered by what happens if nobody fixes it.
 
 ---
 
-## The whole nav slot is outside the revenue lock, and the export menu is in it
+## The nav slot is outside the revenue lock
 
-**Found:** 1C-i · **Take it:** Phase 6, first thing
-**Where:** `src/app/analytics/ExportMenu.tsx`, `src/app/analytics/workbook.ts`;
-mounted at `AnalyticsView.tsx:403` inside `NavActions`. The `lock.hidden` branch
-begins at `AnalyticsView.tsx:441`, after the nav slot has closed — so **nothing
-rendered in that slot is locked**, not just the export.
+**Found:** 1C-i (the export), 1C-ii-b (the slot) · **Narrowed:** Phase 6, ADR-042
+**Where:** Analytics' `NavSlot` in `src/app/analytics/AnalyticsView.tsx` — the
+`NavActions` begin at `:677`; the `lock.hidden` branch begins at `:725`, after
+the slot has closed — so **nothing rendered in that slot is locked by the
+tab's lock**.
 
-**What happens if it is not fixed:** a user with no revenue PIN presses Export
-and receives a workbook containing every figure the lock hides. The lock becomes
-decoration.
+**What is left:** the export, which was the hole, is closed: the menu declares
+its own lock (`EXPORT_LOCK`) and asks for the PIN before it opens. What remains
+in the slot is the scope picker and the *Earlier stock* toggle, neither of which
+shows money today. `ScopePicker` leaves money out of its list on purpose (1C-ii-b
+said so in the component); the obvious way to draw a hierarchical scope list is
+with each session's takings beside it, and in this slot that would put revenue
+in front of a user with no PIN without anybody noticing.
 
-**Why it was deferred:** 1C-i was structural and the export belongs to Phase 6.
-ADR-019 made the lock per-tab; the export sits outside the tab system entirely,
-so it inherited nothing.
+**Why it was not closed at the slot:** locking the slot would hide the period
+picker from somebody on Inventory or History · Orders, which the lock leaves
+open on purpose (ADR-042, *Rejected*).
 
-**The wider form of it, found in 1C-ii-b:** the gap is the slot, not the button.
-`ScopePicker` lives there too, and the obvious way to draw a hierarchical scope
-list is with each session's takings beside it — which would put revenue in front
-of a user with no PIN without anybody noticing they had done it. 1C-ii-b left
-money out of that list for this reason and said so in the component. Whoever
-closes this should close it at the slot, so the next control added there
-inherits the lock instead of having to remember it.
-
-**Urgent when:** anyone but the owner uses the program. This is a **V2 blocker** —
-the whole point of roles is that a cashier cannot see margins, and an export
-button defeats it in one press.
+**Urgent when:** anything showing a rupee figure is added to the slot. Whoever
+adds it declares a lock for it the way `EXPORT_LOCK` does. Still a **V2
+concern** — roles will need the slot to inherit per-role visibility, not a
+per-control declaration.
 
 ---
 
@@ -271,30 +268,6 @@ dead migration would be a real bug.
 
 
 
-
-## The exported workbook's break-even ignores per-unit targeting
-
-**Found:** 1C-ii-b · **Take it:** Phase 6, with the export
-**Where:** `src/app/analytics/workbook.ts:286` — `breakEven(totals, costs)`,
-with no sales mix.
-
-**What happens if it is not fixed:** for a shop that targets a `per-unit` cost
-at some items (ADR-022), the break-even in the exported workbook is **higher**
-than the one on screen. `resolveCosts` charges a targeted cost in full when it
-is given no mix, which is the deliberate pessimistic fallback — so the export is
-conservative rather than flattering, and no figure in it is invented. But two
-numbers with the same name disagree across two surfaces, which is the shape of
-problem ADR-014 was written about.
-
-**Why it was deferred:** the fix is three lines — `workbook.ts` already computes
-`items` at `:281` and would need the category list threading in — but the export
-is Phase 6's, it is the same file that has to grow the revenue lock, and doing
-one without the other means opening it twice.
-
-**Urgent when:** anyone targets a per-unit cost and then reconciles the export
-against the screen. Not before: with nothing targeted the two are identical.
-
----
 
 ## A `per-unit` cost can only be pointed at one item at a time
 
@@ -605,6 +578,26 @@ the two screens' different bars do not jump, which is why it was not done here.
 
 ---
 
+## The exported workbooks have no frozen header
+
+**Found:** Phase 6 · **Take it:** only with a different spreadsheet library
+**Where:** `src/app/analytics/workbook.ts`, `addSheet` and
+`buildSalesReportWorkbook`.
+
+**What happens if it is not fixed:** on a long sheet the header scrolls away
+and the owner reads column letters. The filter buttons are on that header, so
+they scroll away with it.
+
+**Why:** the community build of `xlsx` (0.18.5) writes no pane into the sheet
+view, so a frozen row cannot be asked for. `addSheet` set a `!freeze` key from
+the baseline until Phase 6 and it did nothing — removed, with a comment where it
+stood. The brief forbids adding or upgrading a dependency for it.
+
+**Urgent when:** never, alone. View → Freeze Top Row in Excel takes two clicks
+and is remembered with the file.
+
+---
+
 ## Closed
 
 Kept so that a later reading knows the register got shorter on purpose.
@@ -630,3 +623,5 @@ Kept so that a later reading knows the register got shorter on purpose.
 | History · Stock was an empty state | 1C-i | 1C-iv, Task 5 |
 | Use up and the item sheet's correction could take an item below zero | 1G-ii | Phase 2 — `takeOffRefusal` in `ItemSheet.tsx` refuses more than is on the shelf and points at Count; five checks |
 | `setPacket` had no caller | 1G-ii | Phase 2 — deleted from `useStock.ts`; packets are saved with the item through `saveStockItem` |
+| A user with no revenue PIN could press Export and receive every figure the lock hides | 1C-i | Phase 6, ADR-042 — `EXPORT_LOCK` is `'all'`; locked, Export raises the PIN pad and cancelling exports nothing (`afterExportPin`, six checks). The rest of the nav slot stays open — see *The nav slot is outside the revenue lock* |
+| The exported workbook's break-even ignored per-unit targeting | 1C-ii-b | Phase 6, Task 1 — `buildSummaryWorkbook` passes `salesMix` to `breakEven`; checked equal to the screen's figure (1,161.29 against the unmixed 1,384.62) |

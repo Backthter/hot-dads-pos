@@ -32,11 +32,11 @@ import type { TradingEvent, TradingSession } from '../types';
  * untouched.
  *
  * **No money here.** This control renders in the nav slot, which is outside the
- * revenue lock — the same hole the export menu sits in (`docs/OPEN.md`). Per
- * session takings in this list would put revenue in front of a user with no
- * PIN, so the rows carry dates and counts and nothing a lock would hide.
- * ADR-019 keeps order counts unlocked; takings are Phase 6's to let out, if
- * anyone ever should.
+ * revenue lock (`docs/OPEN.md`). Per session takings in this list would put
+ * revenue in front of a user with no PIN, so the rows carry dates and counts
+ * and nothing a lock would hide. ADR-019 keeps order counts unlocked. The
+ * export menu beside it was in the same hole until Phase 6, when it took a lock
+ * of its own (`EXPORT_LOCK`, ADR-042); money here would need the same.
  */
 
 const PRESETS: { id: RangePreset; label: string }[] = [

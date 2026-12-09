@@ -1978,3 +1978,71 @@ counter and from the kitchen. Every other section with more than one screen
 **Not this:** History · Orders stays in Analytics. It is the other order list,
 reporting rather than operational, and `01-DOMAIN.md` says why it is not to be
 merged with the board.
+
+---
+
+## ADR-042 — The export is behind the lock
+
+**Status:** accepted · 2026-12 · Phase 6 · `V1-PERSONAL.md` Phase 6
+
+**Context:** Since 1C-i the Export menu sat in Analytics' nav slot, which renders
+before the `lock.hidden` branch — so with revenue locked, anyone could press
+Export and get a workbook with every figure the lock hides (`OPEN.md`, filed in
+1C-i). Separately, the owner lives in Excel, and neither existing workbook is
+what a spreadsheet person keeps: one is raw rows for PivotTables, the other is
+figures already worked out, with nothing that adds up when a row is deleted.
+
+**Decision:**
+
+- **The menu is locked as a whole.** Every workbook it writes carries takings,
+  so there is no quantities-only export to leave open. `EXPORT_LOCK` in
+  `tabs/model.ts` is `'all'` and goes through `resolveLock` like a tab's
+  declaration. Locked, the Export button raises the existing PIN pad instead of
+  opening; the menu opens once the PIN is given, and closing the pad exports
+  nothing. `afterExportPin` holds that rule (wait / open / cancel) so it is
+  checked.
+- **The PIN is asked for before the menu opens, not from inside it.** The menu
+  (z-200) sits above the pad (z-130) and would hide the pad it asked for.
+- **Giving the PIN for an export unlocks the screen too.** It is the same pad
+  and the same `unlockRevenue`, and the screen relocks on leaving Analytics as
+  it always has. A one-shot PIN that exports without unlocking would be a second
+  path through the pad for a shop with one person in it.
+- **A third workbook, the Sales report** (`salesReport.ts`, pure; written by
+  `buildSalesReportWorkbook`). *Summary*, a sheet per month — per day for a
+  session or an event — with the orders down it, then *By item*, *Stock* and
+  *Costs* (resolved to rupees through `resolveEntryAmount`, ADR-026).
+  - It covers **the period on screen**, unlike the other two, which still write
+    everything. A report is a report of a period, and it prints which on its
+    first sheet.
+  - **Totals are formulas** with their value cached. A day total is
+    `SUM(I2:I3)`; a month total adds the day-total cells by reference,
+    `SUM(I4,I6)`, rather than summing the column, which would count every order
+    twice. The Summary points at the month totals. Delete an order row in Excel
+    and every total above it moves.
+  - **A total over nothing but blanks is blank** (invariant 2): a month with no
+    costed line has no cost total, not a formula that comes to 0.
+  - **Formatting is what `xlsx` 0.18.5 can write:** money cells carry
+    `"Rs "#,##0` (display only; the value stays exact), counts beside them do
+    not, and data sheets have filter buttons.
+- **No frozen header.** The community build writes no pane into the sheet view.
+  `addSheet`'s `!freeze` key, there since the baseline, did nothing; it is
+  removed and the gap filed in `OPEN.md`. No dependency was added or upgraded.
+- **The summary workbook's break-even takes the sales mix** (D5), as the screen
+  does, so a targeted per-unit cost is charged on the items it targets.
+
+**Rejected:**
+
+- *Locking the whole nav slot.* The scope picker shows no money (1C-ii-b made
+  sure of it), and the *Earlier stock* toggle is a switch. Closing the slot
+  would hide the period picker from someone looking at Inventory or History ·
+  Orders, which the lock leaves open on purpose. The slot staying outside the
+  lock is recorded in `OPEN.md` instead, so the next control added there is
+  made with it in mind.
+- *`SUBTOTAL(9, …)` for the month total.* It skips nested subtotals only when
+  they are themselves `SUBTOTAL`s, and a blank-or-sum total is not always one.
+  References say exactly what is added.
+- *Upgrading `xlsx` for frozen panes or styles.* Not allowed by the brief, and
+  the gap costs a scroll.
+
+**Not this:** the two record workbooks do not get the rupee format. They are
+for PivotTables and were not part of the Sales report's formatting pass.

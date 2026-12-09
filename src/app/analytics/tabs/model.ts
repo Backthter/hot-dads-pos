@@ -165,6 +165,32 @@ export function resolveLock(locked: TabLock, revenueLocked: boolean): LockState 
 }
 
 /**
+ * The Export menu's lock (Phase 6, ADR-042). Declared like a tab's, because
+ * it is one more place money leaves the screen: every workbook it writes —
+ * every record, the worked-out summary, the Sales report — carries takings, so
+ * there is no quantities-only export to leave open, and the whole menu is
+ * `'all'`. Locked, the Export button asks for the PIN instead of opening.
+ */
+export const EXPORT_LOCK: TabLock = 'all';
+
+/**
+ * What an Export tap that asked for the PIN does next, as the pad comes and
+ * goes.
+ *
+ * `padSeen` matters because the render straight after the tap can still show
+ * the pad closed and revenue locked — the same picture as a cancel. Only once
+ * the pad has been up does *closed and still locked* mean the PIN was not
+ * given, and then nothing is exported.
+ */
+export function afterExportPin(
+  padSeen: boolean, padOpen: boolean, revenueLocked: boolean,
+): 'wait' | 'open' | 'cancel' {
+  if (!revenueLocked) return 'open';
+  if (padOpen || !padSeen) return 'wait';
+  return 'cancel';
+}
+
+/**
  * Where a tab id from before this phase now lives.
  *
  * The sticky tab is remembered by id, so a shop that left the screen on Sales

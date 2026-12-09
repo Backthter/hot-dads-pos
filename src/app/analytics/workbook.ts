@@ -2,13 +2,14 @@ import * as XLSX from 'xlsx';
 import {
   activeTradingHours, attachmentPairs, breakEven, categoryPerformance, costSummary, dataQuality,
   deadStock, eventPerformance, foodCost, inventoryTurnover, inventoryValue, itemPerformance,
-  orderMoney, sessionPerformance, shrinkageValue, stockoutStats, throughput, totalsFor,
+  orderMoney, salesMix, sessionPerformance, shrinkageValue, stockoutStats, throughput, totalsFor,
   tradingHours, voidStats, type DateRange,
 } from './metrics';
 import { eventGroups, sessionTradingHours } from '../lib/sessions';
+import { RUPEE_FORMAT, salesReportSheets, type SalesReportInput, type SheetCell } from './salesReport';
 import { MOVEMENT_LABELS, consumptionRate, reorderList } from '../lib/inventory';
 import type {
-  CostEntry, InventorySnapshot, MenuItem, MenuItemStockAssignment, Order, OversellEvent,
+  Category, CostEntry, InventorySnapshot, MenuItem, MenuItemStockAssignment, Order, OversellEvent,
   StockItem, StockMovement, TradingEvent, TradingSession,
 } from '../types';
 
@@ -32,6 +33,12 @@ export interface WorkbookInput {
   range: DateRange;
   orders: Order[];
   menuItems: MenuItem[];
+  /**
+   * For the sales mix a targeted `per-unit` cost is spread over: a target names
+   * a category by id, and only the category list turns an item's category name
+   * into that id (`salesMix`).
+   */
+  menuCategories: Category[];
   stockItems: StockItem[];
   assignments: MenuItemStockAssignment[];
   movements: StockMovement[];
@@ -63,8 +70,10 @@ function addSheet(wb: XLSX.WorkBook, name: string, rows: Record<string, unknown>
   const sheet = XLSX.utils.json_to_sheet(rows);
   if (rows.length > 0) {
     sheet['!cols'] = fit(rows);
-    // Freeze the header and turn on filters, so the sheet is usable on open.
-    sheet['!freeze'] = { xSplit: 0, ySplit: 1 } as never;
+    // Filters on, so the sheet is usable on open. The header is not frozen:
+    // the community build of `xlsx` (0.18.5) writes no pane into the sheet
+    // view, so there is no way to ask for one. A `!freeze` key stood here from
+    // the baseline until Phase 6 and did nothing (ADR-042).
     sheet['!autofilter'] = { ref: sheet['!ref'] as string };
   }
   XLSX.utils.book_append_sheet(wb, sheet, name.slice(0, 31));
@@ -283,7 +292,13 @@ export function buildSummaryWorkbook(input: WorkbookInput): Uint8Array {
   const shrink = shrinkageValue(movements, stockItems, range);
   const tp = throughput(orders, range);
   const costs = costSummary(input.costs);
-  const be = breakEven(totals, costs);
+  // The mix the screen spreads a targeted per-unit cost over (ADR-022), built
+  // the way `AnalyticsView` builds it. Without it `resolveCosts` charges a
+  // targeted cost against every unit — the pessimistic fallback — and the
+  // workbook's break-even came out higher than the screen's for the same
+  // period: two figures with one name disagreeing, which is ADR-014's shape.
+  const mix = salesMix(items, menuItems, input.menuCategories);
+  const be = breakEven(totals, costs, 'range', mix);
   const voids = voidStats(inWindow);
   const food = foodCost(totals, movements, input.snapshots, stockItems, range, generatedAt);
   const turnover = inventoryTurnover(totals, input.snapshots, stockItems, range);
@@ -470,8 +485,50 @@ export function buildSummaryWorkbook(input: WorkbookInput): Uint8Array {
   return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));
 }
 
+/* ----------------------------------------------------------- sales report */
+
+/** Column widths for an array-of-arrays sheet, from what each column holds. */
+function fitRows(rows: SheetCell[][]): XLSX.ColInfo[] {
+  const widths: number[] = [];
+  for (const row of rows) {
+    row.forEach((cell, c) => {
+      const text = cell === null ? '' : typeof cell === 'object' ? String(cell.v) : String(cell);
+      widths[c] = Math.max(widths[c] ?? 8, text.length + 2);
+    });
+  }
+  return widths.map(w => ({ wch: Math.min(48, w) }));
+}
+
+/**
+ * The Sales report, written. The sheets themselves — every row, every formula,
+ * which columns are rupees — come from `salesReportSheets`, which is pure and
+ * checked; this only hands them to the library. A `null` cell is skipped by
+ * `aoa_to_sheet`, so it arrives blank, and a formula cell is written as given.
+ *
+ * Formatting (D3) is what 0.18.5's community build can write: the rupee number
+ * format and filter buttons. Not a frozen header — see `addSheet`.
+ */
+export function buildSalesReportWorkbook(input: SalesReportInput): Uint8Array {
+  const wb = XLSX.utils.book_new();
+  for (const spec of salesReportSheets(input)) {
+    const sheet = XLSX.utils.aoa_to_sheet(spec.rows);
+    sheet['!cols'] = fitRows(spec.rows);
+    const rows = spec.moneyRows ?? spec.rows.map((_, r) => r).slice(1);
+    for (const r of rows) {
+      for (const c of spec.money ?? []) {
+        const cell = sheet[XLSX.utils.encode_cell({ r, c })] as XLSX.CellObject | undefined;
+        // Numbers only: a blank stays blank, and a label in the column stays text.
+        if (cell?.t === 'n') cell.z = RUPEE_FORMAT;
+      }
+    }
+    if (spec.filter && sheet['!ref']) sheet['!autofilter'] = { ref: sheet['!ref'] };
+    XLSX.utils.book_append_sheet(wb, sheet, spec.name.slice(0, 31));
+  }
+  return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));
+}
+
 /** `pos-data-2026-08-17.xlsx` — sortable, and obvious in a folder listing. */
-export function exportFileName(kind: 'data' | 'summary', at: number): string {
+export function exportFileName(kind: 'data' | 'summary' | 'sales', at: number): string {
   const d = new Date(at);
   const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const time = `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
