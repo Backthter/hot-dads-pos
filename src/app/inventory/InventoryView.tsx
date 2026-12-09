@@ -823,7 +823,7 @@ function workingOut(s: ReturnType<typeof reorderList>[number]): string {
   if (!reliable) {
     return `Too little trading to forecast — ${basis}. Listed because it is under its threshold.`;
   }
-  return `${basis} → ${perHour.toFixed(1)} ${s.stockItem.unit} per trading hour. `
+  return `${basis} → ${formatQuantityLabel(perHour, s.stockItem.unit)} per trading hour. `
     + `Stock ÷ that rate is the hours left. Closed time is not counted.`;
 }
 

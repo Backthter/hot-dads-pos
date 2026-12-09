@@ -1,5 +1,5 @@
 import {
-  consumptionRate, effectiveMovements, isLowStock, resolveDealComponent, unitCostFor,
+  consumptionRate, effectiveMovements, formatQuantityLabel, isLowStock, resolveDealComponent, unitCostFor,
 } from '../lib/inventory';
 import {
   costsForEvent, ordersForSession, ordersForSessions, sessionTradingHours,
@@ -2144,7 +2144,7 @@ export function moneyLedger(input: {
       id: `mov:${m.id}`,
       at: m.timestamp,
       kind: 'purchase',
-      label: item ? `${item.name} — ${m.delta} ${item.unit}` : 'Stock received',
+      label: item ? `${item.name} — ${formatQuantityLabel(m.delta, item.unit)}` : 'Stock received',
       moneyIn: null,
       moneyOut: receiptValue(m, stockItems),
       charge: null,

@@ -3,7 +3,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Check, ClipboardCheck, Equal, TrendingDown, TrendingUp } from 'lucide-react';
 import { StockIcon } from './icons';
 import { ACCENT, DANGER, GOOD, GhostButton, PrimaryButton, ScreenHeader } from './InventoryUI';
-import { UNIT_CHOICES, familyOf, formatQuantityLabel, toBase } from '../lib/inventory';
+import { formatQuantityLabel } from '../lib/inventory';
+import { QuantityField, quantityFrom } from './QuantityField';
 import type { StockItem } from '../types';
 
 export interface StockTakeLine {
@@ -34,7 +35,6 @@ export function StockTakeScreen({
   onBack: () => void;
 }) {
   const [counts, setCounts] = useState<Record<string, string>>({});
-  const [units, setUnits] = useState<Record<string, string>>({});
   const [note, setNote] = useState('');
   const [committed, setCommitted] = useState(false);
 
@@ -43,13 +43,14 @@ export function StockTakeScreen({
     for (const item of stockItems) {
       const raw = counts[item.id];
       if (raw === undefined || raw.trim() === '') continue;
-      const parsed = parseFloat(raw);
-      if (!Number.isFinite(parsed) || parsed < 0) continue;
-      const counted = toBase(parsed, units[item.id] ?? item.unit);
+      // "4.2kg" on a gram item is 4,200: a count is typed as it is read off
+      // the scale. Text that means nothing yet is not a count of zero.
+      const counted = quantityFrom(raw, item.unit);
+      if (counted === null) continue;
       out.push({ stockItemId: item.id, counted, variance: counted - item.quantity, item });
     }
     return out;
-  }, [counts, units, stockItems]);
+  }, [counts, stockItems]);
 
   const changed = lines.filter(l => Math.abs(l.variance) > 0.0001);
   const shrinkage = changed
@@ -106,7 +107,6 @@ export function StockTakeScreen({
           const line = lines.find(l => l.stockItemId === item.id);
           const variance = line?.variance ?? 0;
           const material = Math.abs(variance) > 0.0001;
-          const unitOptions = UNIT_CHOICES.filter(u => familyOf(u) === familyOf(item.unit));
 
           return (
             <motion.div
@@ -128,33 +128,15 @@ export function StockTakeScreen({
                 expected {formatQuantityLabel(item.quantity, item.unit)}
               </span>
 
-              <input
+              <QuantityField
+                size="compact"
                 value={counts[item.id] ?? ''}
-                onChange={e => setCounts(c => ({ ...c, [item.id]: e.target.value.replace(/[^\d.]/g, '') }))}
+                onChange={text => setCounts(c => ({ ...c, [item.id]: text }))}
+                unit={item.unit}
                 placeholder="count"
-                data-stocktake-input={item.name}
-                className="w-[104px] bg-[var(--app-surface)] border border-[var(--app-border)] rounded-[10px] px-[12px] h-[42px] text-[var(--app-text)] text-[16px] font-semibold tabular-nums text-right focus:outline-none focus:border-[var(--app-text-muted)]"
+                className="w-[150px] pt-[14px]"
+                dataAttrs={{ 'data-stocktake-input': item.name }}
               />
-
-              <div className="flex gap-[4px]">
-                {unitOptions.map(u => {
-                  const active = (units[item.id] ?? item.unit) === u;
-                  return (
-                    <button
-                      key={u}
-                      onClick={() => setUnits(m => ({ ...m, [item.id]: u }))}
-                      className="px-[10px] h-[32px] rounded-[9px] text-[13px] font-semibold border transition-colors"
-                      style={{
-                        background: active ? `${ACCENT}22` : 'transparent',
-                        borderColor: active ? ACCENT : 'var(--app-border)',
-                        color: active ? ACCENT : 'var(--app-text-muted)',
-                      }}
-                    >
-                      {u}
-                    </button>
-                  );
-                })}
-              </div>
 
               <div className="ml-auto flex items-center gap-[7px] w-[180px] justify-end">
                 <AnimatePresence mode="wait" initial={false}>

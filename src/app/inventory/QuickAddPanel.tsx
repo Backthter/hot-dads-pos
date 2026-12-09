@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Minus, Plus } from 'lucide-react';
 import { ACCENT, GOOD, ON_ACCENT, PrimaryButton } from './InventoryUI';
-import {
-  UNIT_CHOICES, familyOf, formatQuantityLabel, toBase,
-} from '../lib/inventory';
+import { formatQuantityLabel } from '../lib/inventory';
+import { QuantityField, quantityFrom } from './QuantityField';
 import type { StockItem } from '../types';
 
 type Mode = 'amount' | 'packet';
@@ -29,7 +28,6 @@ export function QuickAddBody({
   const hasPacket = Boolean(item.packetSize && item.packetSize > 0);
   const [mode, setMode] = useState<Mode>(hasPacket ? 'packet' : 'amount');
   const [amount, setAmount] = useState('');
-  const [unit, setUnit] = useState(item.unit);
   const [packets, setPackets] = useState(1);
   const [cost, setCost] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -39,21 +37,15 @@ export function QuickAddBody({
     setAmount('');
     setPackets(1);
     setCost('');
-    setUnit(item.unit);
   }, [item.id, hasPacket, item.unit]);
 
   useEffect(() => {
     if (mode === 'amount') inputRef.current?.focus();
   }, [mode]);
 
-  const unitOptions = useMemo(
-    () => UNIT_CHOICES.filter(u => familyOf(u) === familyOf(item.unit)),
-    [item.unit],
-  );
-
   const delta = mode === 'packet'
     ? packets * (item.packetSize ?? 0)
-    : toBase(parseFloat(amount) || 0, unit);
+    : (quantityFrom(amount, item.unit) ?? 0);
 
   const canAdd = delta > 0;
   const after = item.quantity + delta;
@@ -155,32 +147,17 @@ export function QuickAddBody({
               transition={{ duration: 0.14 }}
               className="flex items-center gap-[10px]"
             >
-              <input
+              {/* One field: "1.5kg", "250 ml", or a bare number in the
+                  item's own unit (Phase 2, D1). The five unit chips that sat
+                  here read as five different units. */}
+              <QuantityField
                 ref={inputRef}
-                type="text"
-                inputMode="decimal"
                 value={amount}
-                onChange={e => setAmount(e.target.value.replace(/[^\d.]/g, ''))}
-                onKeyDown={e => { if (e.key === 'Enter') commit(); }}
-                placeholder="0"
-                className="flex-1 min-w-0 bg-transparent text-[var(--app-text)] text-[46px] font-bold tabular-nums focus:outline-none placeholder:text-[var(--app-text-muted)]"
+                onChange={setAmount}
+                unit={item.unit}
+                onEnter={commit}
+                dataAttrs={{ 'data-add-input': true }}
               />
-              <div className="flex gap-[5px]">
-                {unitOptions.map(u => (
-                  <button
-                    key={u}
-                    onClick={() => setUnit(u)}
-                    className="px-[15px] h-[46px] rounded-[11px] text-[15px] font-semibold border transition-colors duration-150"
-                    style={{
-                      background: unit === u ? ACCENT : 'transparent',
-                      borderColor: unit === u ? ACCENT : 'var(--app-border)',
-                      color: unit === u ? ON_ACCENT : 'var(--app-text-secondary)',
-                    }}
-                  >
-                    {u}
-                  </button>
-                ))}
-              </div>
             </motion.div>
           )}
         </AnimatePresence>
