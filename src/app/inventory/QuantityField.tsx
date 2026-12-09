@@ -1,6 +1,7 @@
 import { forwardRef } from 'react';
 import { baseUnitFor, formatBase, parseQuantity, type Portion } from '../lib/inventory';
 import { DANGER } from './InventoryUI';
+import { HINT } from '../ui';
 
 /**
  * The one quantity field (Phase 2, D1).
@@ -72,6 +73,7 @@ export const QuantityField = forwardRef<HTMLInputElement, QuantityFieldProps>(fu
           inputMode="decimal"
           value={value}
           aria-label={ariaLabel}
+          title={HINT.quantityField}
           aria-invalid={Boolean(error)}
           onFocus={onFocus}
           // Digits, a point, a comma, spaces and letters: enough for "1.5 kg"

@@ -62,7 +62,10 @@ export const HINT = {
 
   /* ------------------------------------------------------------ inventory */
   shelf: 'Everything you keep, and how much is left. Tap an item to add a delivery, write off waste, count it or edit it.',
-  newStockItem: 'Something new to keep on the shelf — give it a name, a unit and how much you have.',
+  newStockItem: 'Something new to keep on the shelf — give it a name, whether it is weighed, poured or counted, and how much you have. Type 1.5kg or 2 L and it converts.',
+  quantityField: 'Type the amount with its unit if it has one — 1.5kg, 250 ml, 2 L — or a bare number in the item’s own unit. The line underneath shows what will be stored.',
+  portion: 'A named amount of something you buy by weight — a 130 g patty. Recipes can then say 1 patty and the shelf says about how many are left. Recipes keep their grams, so changing the size later does not change them.',
+  noRecipe: 'Nothing on the shelf is assigned to this, so selling it takes nothing off and it cannot be costed. Tap to set what one uses.',
   assignStock: 'What one of each menu item uses from the shelf, so selling it takes the right amount off and its cost is known.',
   stockHistory: 'Everything that has gone in or out, newest first. An item’s sheet opens this filtered to that item.',
   undoMovement: 'Put this back the way it was. The correction is recorded rather than the original being erased, so the shelf and the history always agree.',

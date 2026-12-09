@@ -52,12 +52,28 @@ interface Tile {
   primary?: boolean;
 }
 
+/**
+ * What the Inventory tile says under its name. *3 menu items have no recipe*
+ * (Phase 2, D5) sits beside *2 running low*: both are things to fix in
+ * Inventory, and the home screen is the one screen everybody passes through.
+ * Pure, so the wording can be checked.
+ */
+export function inventoryCaption(lowStockCount: number, noRecipeCount: number): string {
+  const low = lowStockCount > 0 ? `${lowStockCount} running low` : null;
+  const none = noRecipeCount > 0
+    ? `${noRecipeCount} menu item${noRecipeCount === 1 ? ' has' : 's have'} no recipe`
+    : null;
+  return [low, none].filter(Boolean).join(' · ') || 'Stock and recipes';
+}
+
 export function HomeScreen({
-  onNavigate, onLogout, lowStockCount, liveSessionName, openOrderCount,
+  onNavigate, onLogout, lowStockCount, noRecipeCount, liveSessionName, openOrderCount,
 }: {
   onNavigate: (view: View) => void;
   onLogout: () => void;
   lowStockCount: number;
+  /** Menu items with no recipe, from `itemsWithoutRecipe`. */
+  noRecipeCount: number;
   liveSessionName: string | null;
   openOrderCount: number;
 }) {
@@ -86,7 +102,7 @@ export function HomeScreen({
       id: 'inventory',
       view: 'inventory',
       label: 'Inventory',
-      caption: lowStockCount > 0 ? `${lowStockCount} running low` : 'Stock and recipes',
+      caption: inventoryCaption(lowStockCount, noRecipeCount),
       icon: <Boxes size={34} strokeWidth={2} />,
       area: 'inventory',
       badge: lowStockCount > 0 ? String(lowStockCount) : undefined,

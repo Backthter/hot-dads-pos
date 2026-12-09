@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Banknote, Minus, Pencil, Plus, ShoppingBag, Smartphone, Trash2 } from 'lucide-react';
 import { Navigation, NavSlotHost } from '../components/Navigation';
@@ -13,6 +13,8 @@ import {
 import { withDisplayNumbers } from '../lib/sessions';
 import { addOnsFor, describeTally, groupLines, lineKey, ticketTally } from '../lib/orders';
 import { isDealItem } from '../lib/menu';
+import { itemsWithoutRecipe } from '../lib/inventory';
+import { NoRecipeBadge } from '../components/NoRecipeBadge';
 import type { MenuHandle, OrdersHandle } from '../state';
 import type { MenuItem, Order, StockItem } from '../types';
 
@@ -40,12 +42,14 @@ export interface OrderModeScreenProps {
   onOpenInventory: () => void;
   /** Voids at once and says so; undo is the safety net (ADR-030). */
   onVoidOrder: (orderId: string) => void;
+  /** Opens Recipes on one menu item — the `!` on a tile with no recipe. */
+  onOpenRecipe: (menuItemId: string) => void;
 }
 
 export function OrderModeScreen({
   orders, menu, lowStockItems, liveSessionId, grillCapacity, activeTaxRate,
   tapToExpandParked, discountRequiresPin, onLogOversell, onOtherBoard, onOpenInventory,
-  onVoidOrder,
+  onVoidOrder, onOpenRecipe,
 }: OrderModeScreenProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   /** The cart line whose add-on chips are showing, by its menu item id. */
@@ -92,6 +96,11 @@ export function OrderModeScreen({
     item => item.showInOrderMode && !item.addOn && item.category === menu.state.selectedCategory);
   const isDeal = useCallback(
     (m: MenuItem) => isDealItem(m, menu.state.categories), [menu.state.categories]);
+  /** Items that would sell without touching the shelf — badged `!` (Phase 2, D5). */
+  const noRecipe = useMemo(
+    () => new Set(itemsWithoutRecipe(menu.state.menuItems, menu.state.stockAssignments).map(m => m.id)),
+    [menu.state.menuItems, menu.state.stockAssignments],
+  );
 
   const { subtotal, discountAmount, taxAmount, total } = orders.state.cartTotals;
   const change = orders.state.change;
@@ -198,12 +207,23 @@ export function OrderModeScreen({
               {visibleMenuItems.map(item => {
                 const soldOut = Boolean(orders.actions.soldOutEstimate(item));
                 return (
-                  <MenuTile
-                    key={item.id}
-                    name={item.name}
-                    soldOut={soldOut}
-                    onPress={() => orders.actions.addToCart(item)}
-                  />
+                  <div key={item.id} className="relative">
+                    <MenuTile
+                      name={item.name}
+                      soldOut={soldOut}
+                      onPress={() => orders.actions.addToCart(item)}
+                    />
+                    {/* A sibling of the tile, not inside it: tapping the `!`
+                        opens Recipes and does not ring the item up. */}
+                    {noRecipe.has(item.id) && (
+                      <NoRecipeBadge
+                        itemId={item.id}
+                        itemName={item.name}
+                        onOpen={onOpenRecipe}
+                        className="absolute top-0 right-0"
+                      />
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -587,7 +607,7 @@ const MenuTile = React.memo(function MenuTile({
       transition={reduced ? { duration: 0 } : SNAP}
       data-menu-tile={name}
       data-sold-out={soldOut ? 'true' : 'false'}
-      className="relative rounded-[12px] flex items-center justify-center overflow-hidden shadow-sm"
+      className="relative w-full h-full rounded-[12px] flex items-center justify-center overflow-hidden shadow-sm"
       style={{
         background: hover
           ? `linear-gradient(135deg, ${alpha(accent, 0.16)} 0%, ${alpha(accent, 0.05)} 100%), var(--app-order-card)`

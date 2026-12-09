@@ -169,6 +169,28 @@ function trimNumber(n: number, maxDecimals = 1): string {
   return String(rounded);
 }
 
+/* ------------------------------------------------------------ no recipe */
+
+/**
+ * Menu items with nothing on the shelf assigned to them (Phase 2, D5).
+ *
+ * Such an item takes nothing off the shelf when it sells and cannot be costed,
+ * which is how cost coverage ends up under 100% with no clue which item did
+ * it. Deals are never on this list: their requirements are their components'.
+ * Add-ons are: an extra cheese with no cheese assigned is the same problem.
+ *
+ * The one definition behind the Recipes badge, the `!` in Settings and Order
+ * Mode, and the count on the Inventory home tile — three places that must
+ * agree about which items they mean.
+ */
+export function itemsWithoutRecipe(
+  menuItems: MenuItem[],
+  assignments: MenuItemStockAssignment[],
+): MenuItem[] {
+  const hasRecipe = new Set(assignments.map(a => a.menuItemId));
+  return menuItems.filter(m => !(m.dealItems && m.dealItems.length > 0) && !hasRecipe.has(m.id));
+}
+
 /* ------------------------------------------------------- requirements tree */
 
 /**

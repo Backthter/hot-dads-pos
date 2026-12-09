@@ -5,7 +5,9 @@ import { StockIcon } from './icons';
 import { ACCENT, DANGER, GhostButton, PrimaryButton, ScreenHeader } from './InventoryUI';
 import { StockPicker } from './StockPicker';
 import { WARNING, alpha, useSection } from '../ui';
-import { baseUnitFor, estimateProduct, familyOf, formatQuantityLabel, pluralLabel } from '../lib/inventory';
+import {
+  baseUnitFor, estimateProduct, familyOf, formatQuantityLabel, itemsWithoutRecipe, pluralLabel,
+} from '../lib/inventory';
 import { QuantityField, quantityFrom } from './QuantityField';
 import type { MenuItem, MenuItemStockAssignment, StockItem } from '../types';
 
@@ -21,12 +23,13 @@ export function recipeOrder(
   menuItems: MenuItem[],
   assignments: MenuItemStockAssignment[],
 ): MenuItem[] {
-  const hasRecipe = new Set(assignments.map(a => a.menuItemId));
+  // The same list the `!` badges and the home tile count (Phase 2, D5).
+  const none = new Set(itemsWithoutRecipe(menuItems, assignments).map(m => m.id));
   return menuItems
     .filter(mi => !(mi.dealItems && mi.dealItems.length > 0))
     .sort((a, b) => {
-      const ra = hasRecipe.has(a.id) ? 1 : 0;
-      const rb = hasRecipe.has(b.id) ? 1 : 0;
+      const ra = none.has(a.id) ? 0 : 1;
+      const rb = none.has(b.id) ? 0 : 1;
       return ra - rb || a.name.localeCompare(b.name);
     });
 }

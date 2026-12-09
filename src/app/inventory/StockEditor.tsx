@@ -6,7 +6,7 @@ import { ACCENT, DANGER, ON_ACCENT, GhostButton, PrimaryButton, ScreenHeader } f
 import { BASE_UNIT, baseUnitFor, familyOf, formatQuantityLabel, type UnitFamily } from '../lib/inventory';
 import { QuantityField, quantityFrom } from './QuantityField';
 import type { StockItem } from '../types';
-import { capitalizeFirst } from '../ui';
+import { HINT, capitalizeFirst } from '../ui';
 
 interface StockEditorProps {
   /** Undefined when adding a new item. */
@@ -335,7 +335,7 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
               label="Portion"
               hint={portionBase > 0 && portionLabel.trim()
                 ? `Recipes can be typed as "1 ${portionLabel.trim().toLowerCase()}". Recipes keep their ${unit}: changing the size here does not change them.`
-                : 'Optional. A named amount you count in the kitchen — a 130 g patty, a 30 ml shot.'}
+                : HINT.portion}
             >
               <div className="flex items-center gap-[8px] flex-wrap" data-portion-fields>
                 <span className="text-[var(--app-text-muted)] text-[14px]">1</span>

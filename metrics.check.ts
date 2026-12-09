@@ -20,7 +20,7 @@ import type { ComparableBasis, Projection } from './src/app/analytics/forecast';
 import { describeBasis, describePace } from './src/app/analytics/tabs/PacePanel';
 import { basisFromKey, basisKey, prepPrintLines } from './src/app/inventory/PrepSheet';
 import {
-  buildMovement, effectiveMovements, formatBase, formatQuantityLabel, formatWithPortion, parseQuantity, pluralLabel, postMovements,
+  buildMovement, effectiveMovements, formatBase, formatQuantityLabel, formatWithPortion, itemsWithoutRecipe, parseQuantity, pluralLabel, postMovements,
 } from './src/app/lib/inventory';
 import {
   allEvents, costEntryIsCoherent, costsFiledAgainstEvent, costsForEvent, describeCostItems,
@@ -51,6 +51,7 @@ import { isDealItem } from './src/app/lib/menu';
 import { formatTicket } from './src/print/printTicket';
 import { pickerOrder } from './src/app/inventory/StockPicker';
 import { recipeOrder } from './src/app/inventory/AssignScreen';
+import { inventoryCaption } from './src/app/components/HomeScreen';
 import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
 import { resolveScope, type Scope } from './src/app/analytics/scope';
@@ -2962,6 +2963,30 @@ console.log('\nIdle cutoff');
   const stored = parseQuantity('1 patty', 'g', { label: 'patty', size: 130 });
   check('portion: "1 patty" is stored as 130 g', 'base' in stored ? stored.base : null, 130);
   check('  a later 145 g patty is a different number', 'base' in stored && stored.base === 145, false);
+}
+
+/* --------------------------------------------- Phase 2: the no-recipe badge */
+{
+  console.log('\nPhase 2 — one list of items with no recipe');
+  // The demo: Water has no recipe on purpose; the Meal Deal has none of its
+  // own but is a deal, so its components stand for it; Extra cheese and Extra
+  // patty have theirs (1F). Napkins and Beef mince are stock, not menu items.
+  const none = itemsWithoutRecipe(demoMenu, demoForStock.stockAssignments).map(m => m.name);
+  check('no recipe: the demo menu → Water only', none, ['Water']);
+  check('  a deal is never on it', none.includes('Meal Deal'), false);
+  // The wrong answer: counting the deal, which has no rows of its own, gives 2.
+  check('  wrong answer (2, counting the deal) is not it', none.length === 2, false);
+  // An add-on with no recipe is on it: it sells without touching the shelf.
+  const sauce: MenuItem = { id: 'm-sauce', name: 'Extra sauce', price: 30, showInOrderMode: true, category: 'Burgers', addOn: {} };
+  check('  an add-on with no recipe is on it',
+    itemsWithoutRecipe([...demoMenu, sauce], demoForStock.stockAssignments).map(m => m.name), ['Water', 'Extra sauce']);
+  check('  and the Recipes grid agrees: Water first', recipeOrder(demoMenu, demoForStock.stockAssignments)[0].name, 'Water');
+
+  console.log('\nPhase 2 — the Inventory home tile');
+  check('home: both', inventoryCaption(2, 3), '2 running low · 3 menu items have no recipe');
+  check('home: one item, singular', inventoryCaption(0, 1), '1 menu item has no recipe');
+  check('home: low only', inventoryCaption(4, 0), '4 running low');
+  check('home: neither', inventoryCaption(0, 0), 'Stock and recipes');
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
