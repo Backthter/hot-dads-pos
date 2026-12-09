@@ -92,6 +92,18 @@ header, and above the pay buttons in Order Mode — `7 items · 3 burgers — 1
 single, 2 double`. It reads the **current** menu: a kitchen display, not a
 historical figure, so it is never stored.
 
+**Grill load (Phase 3, ADR-039).** A ticket's load is its patties — Σ size ×
+count over the tally (`grillLoad`): a Meal Deal of two doubles is 4, a Classic
+with an extra patty is 2, fries are 0. The grill's capacity is **patties that
+fit** (`grillPatties`, default 8, in Settings); the header reads *6 / 8 patties*.
+When a ticket does not fit whole, the Grill target says *2 of 3 fit — put 2 on*
+and releasing puts those on: the ticket is on the grill with
+`Order.grillLoaded = 2` and shows **2/3 on**; tapping that puts on as many more
+as fit. **Absent `grillLoaded` on a grill ticket means all of it.** Leaving the
+grill clears it. With no room, the target reads *Grill full* and is disabled; a
+ticket with no burgers always fits. The old ticket-count setting
+(`grill_capacity`) is still stored and read by nothing.
+
 ---
 
 ## Cart item
