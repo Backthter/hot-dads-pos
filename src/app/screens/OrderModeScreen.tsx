@@ -114,11 +114,11 @@ export function OrderModeScreen({
             onScroll={e => handleBoardScroll(e.currentTarget)}
           >
             <div className="p-[20px] flex flex-col gap-[12px]">
-              <Section title="ON THE GRILL" status="grill" orders={numbered(orders.state.grill)} capacity={grillCapacity} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={false}
+              <Section title="ON THE GRILL" status="grill" orders={numbered(orders.state.grill)} capacity={grillCapacity} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={false} menuItems={menu.state.menuItems}
                 sticky minimized={grillMinimized} sectionRef={grillSectionRef}
                 onExpand={() => boardScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })} />
-              <Section title="PREPARING" status="preparing" orders={numbered(orders.state.preparing)} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={false} />
-              <Section title="READY" status="ready" orders={numbered(orders.state.ready)} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={false} />
+              <Section title="PREPARING" status="preparing" orders={numbered(orders.state.preparing)} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={false} menuItems={menu.state.menuItems} />
+              <Section title="READY" status="ready" orders={numbered(orders.state.ready)} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={false} menuItems={menu.state.menuItems} />
             </div>
           </div>
         </div>

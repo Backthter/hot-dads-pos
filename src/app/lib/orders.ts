@@ -331,6 +331,23 @@ export function ticketTally(lines: CartItem[], menu: MenuItem[]): TicketTally {
   return tally;
 }
 
+/**
+ * `ticketTally`, remembered per line list.
+ *
+ * The board re-renders on the clock tick and every ticket asks again. A
+ * ticket's `items` array keeps its identity until the order is edited, so it is
+ * the right key — and a different menu is a different answer (D10), so the menu
+ * it was worked out against is kept beside it and checked.
+ */
+const tallyCache = new WeakMap<CartItem[], { menu: MenuItem[]; tally: TicketTally }>();
+export function cachedTicketTally(lines: CartItem[], menu: MenuItem[]): TicketTally {
+  const hit = tallyCache.get(lines);
+  if (hit && hit.menu === menu) return hit.tally;
+  const tally = ticketTally(lines, menu);
+  tallyCache.set(lines, { menu, tally });
+  return tally;
+}
+
 /** Field by field, including sizes present in only one of them. */
 export function sumTallies(tallies: TicketTally[]): TicketTally {
   const out: TicketTally = { items: 0, burgers: 0, bySize: {}, unresolved: 0 };

@@ -293,6 +293,7 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
         sessions={sessions}
         grillCapacity={settings.state.grillCapacity}
         onOtherBoard={handleOrdersNavigation}
+        menuItems={menu.state.menuItems}
       />
     );
   } else {

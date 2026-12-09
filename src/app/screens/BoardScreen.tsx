@@ -6,7 +6,7 @@ import { NavSlot, NavTabs } from '../components/Navigation';
 import { HINT, SegmentedControl } from '../ui';
 import { withDisplayNumbers } from '../lib/sessions';
 import type { OrdersHandle, SessionsHandle } from '../state';
-import type { Order } from '../types';
+import type { MenuItem, Order } from '../types';
 
 /**
  * All Orders: the kitchen board, with the session controls above it.
@@ -19,9 +19,13 @@ export interface BoardScreenProps {
   sessions: SessionsHandle;
   grillCapacity: number;
   onOtherBoard: () => void;
+  /** For the burger tally under each ticket — the current menu (D10). */
+  menuItems: MenuItem[];
 }
 
-export function BoardScreen({ orders, sessions, grillCapacity, onOtherBoard }: BoardScreenProps) {
+export function BoardScreen({
+  orders, sessions, grillCapacity, onOtherBoard, menuItems,
+}: BoardScreenProps) {
   const sessionIsLive = sessions.state.live !== null;
   const grillIsFull = orders.state.grill.length >= grillCapacity;
 
@@ -79,9 +83,9 @@ export function BoardScreen({ orders, sessions, grillCapacity, onOtherBoard }: B
             onEditEvent={sessions.actions.editEvent}
             onDeleteEvent={sessions.actions.deleteEvent}
           />
-          <Section title="PREPARING" status="preparing" orders={numbered(orders.state.preparing)} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={true} pendingDeleteId={orders.state.pendingDeleteId} onDelete={orders.actions.voidOrder} showTimestamp={true} />
-          <Section title="ON THE GRILL" status="grill" orders={numbered(orders.state.grill)} capacity={grillCapacity} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={true} pendingDeleteId={orders.state.pendingDeleteId} onDelete={orders.actions.voidOrder} showTimestamp={true} />
-          <Section title="READY" status="ready" orders={numbered(orders.state.ready)} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={true} pendingDeleteId={orders.state.pendingDeleteId} onDelete={orders.actions.voidOrder} showTimestamp={true} />
+          <Section title="PREPARING" status="preparing" orders={numbered(orders.state.preparing)} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={true} pendingDeleteId={orders.state.pendingDeleteId} onDelete={orders.actions.voidOrder} showTimestamp={true} menuItems={menuItems} />
+          <Section title="ON THE GRILL" status="grill" orders={numbered(orders.state.grill)} capacity={grillCapacity} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={true} pendingDeleteId={orders.state.pendingDeleteId} onDelete={orders.actions.voidOrder} showTimestamp={true} menuItems={menuItems} />
+          <Section title="READY" status="ready" orders={numbered(orders.state.ready)} editingOrderIds={orders.state.editingOrderIds} grillIsFull={grillIsFull} onEditOrder={orders.actions.startEditingOrder} showDelete={true} pendingDeleteId={orders.state.pendingDeleteId} onDelete={orders.actions.voidOrder} showTimestamp={true} menuItems={menuItems} />
           <Section
             title="COMPLETED"
             status="completed"
@@ -93,6 +97,7 @@ export function BoardScreen({ orders, sessions, grillCapacity, onOtherBoard }: B
             pendingDeleteId={orders.state.pendingDeleteId}
             onDelete={orders.actions.voidOrder}
             showTimestamp={true}
+            menuItems={menuItems}
             note={sessionIsLive && sessions.state.completedFilter === 'session' ? 'Showing this session only' : undefined}
           />
         </div>
