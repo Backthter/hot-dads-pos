@@ -12,6 +12,10 @@ import {
   receiptValue, resolveCosts, resolveEntryAmount, resolveRange, salesMix, shrinkageValue,
   quantile, stockPurchasesValue, stockoutStats, totalsFor, voidStats,
 } from './src/app/analytics/metrics';
+import {
+  breakEvenEta, comparableSessions, paceCurve, paceCurves, projectSession, sessionsLike, shareAt,
+  tradingOffsets,
+} from './src/app/analytics/forecast';
 import { buildMovement, effectiveMovements, postMovements } from './src/app/lib/inventory';
 import {
   allEvents, costEntryIsCoherent, costsFiledAgainstEvent, costsForEvent, describeCostItems,
@@ -2573,6 +2577,118 @@ check('quantile: order of input does not matter', quantile([5, 1, 4, 2, 3], 0.8)
 // Nearest-rank would give 4 at p80 — the staircase the doc comment rules out.
 check('  wrong answer (nearest rank 4) is not returned', quantile([1, 2, 3, 4, 5], 0.8) === 4, false);
 check('quantile: empty is null, not 0', quantile([], 0.5), null);
+
+/* --------------------------------------------------- pace (1E, Task 2) */
+// One shape, used five times a week apart (so every one shares a weekday):
+// two hours of trading, no pause, Rs 100 at 0:30, Rs 100 at 1:00, Rs 200 at
+// 1:30 — Rs 400 in all. Cumulative share at each quarter hour, marks 0..8:
+//   0:00 0 · 0:15 0 · 0:30 100/400 = .25 · 0:45 .25 · 1:00 200/400 = .5
+//   1:15 .5 · 1:30 400/400 = 1 · 1:45 1 · 2:00 1
+console.log('\nPace');
+{
+  const MINUTE_ = 60_000;
+  const WEEK = 7 * 24 * HOUR;
+  const paceSession = (id: string, startedAt: number, over: Partial<TradingSession> = {}): TradingSession => ({
+    id, name: id, status: 'ended', startedAt, endedAt: startedAt + 2 * HOUR,
+    ticketCounter: 0, pausedMs: 0, ...over,
+  });
+  const sale = (sid: string, n: number, at: number, rupees: number) => order({
+    id: `${sid}-${n}`, sessionId: sid, timestamp: at,
+    items: [line('a', 'Burger', rupees / 100, 100)], subtotal: rupees, total: rupees,
+  });
+  const shapeOrders = (sid: string, start: number) => [
+    sale(sid, 1, start + 30 * MINUTE_, 100),
+    sale(sid, 2, start + 60 * MINUTE_, 100),
+    sale(sid, 3, start + 90 * MINUTE_, 200),
+  ];
+  const past = [0, 1, 2, 3, 4].map(k => paceSession(`p${k}`, T + k * WEEK));
+  const pastOrders = past.flatMap(s => shapeOrders(s.id, s.startedAt));
+
+  check('pace: curve at each quarter hour', paceCurve(past[0], pastOrders)!.shares,
+    [0, 0, 0.25, 0.25, 0.5, 0.5, 1, 1, 1]);
+  check('pace: a live session has no curve', paceCurve({ ...past[0], status: 'active', endedAt: undefined }, pastOrders), null);
+  // A void is not takings: voiding the Rs 200 leaves 200, so 0:30 is 100/200.
+  const voided = pastOrders.map(o => (o.id === 'p0-3' ? { ...o, voidedAt: T } : o));
+  check('pace: a void is not in the curve', paceCurve(past[0], voided)!.shares[2], 0.5);
+  // 0:52:30 is halfway from 0:45 (.25) to 1:00 (.5): .375. A step would say .25.
+  check('pace: between marks is a straight line', shareAt([0, 0, 0.25, 0.25, 0.5], 52.5 * MINUTE_), 0.375);
+  check('  past the last mark it had finished', shareAt([0, 0.5, 1], 5 * HOUR), 1);
+
+  // Today: a week after the last, Rs 300 taken by 0:10, read at 1:00 of
+  // trading. Every curve is at .5 there, so each projects 300 ÷ .5 = 600 —
+  // twice the takings — and the band collapses to one figure.
+  const curves = paceCurves(past, pastOrders);
+  const liveStart = T + 5 * WEEK;
+  const today: TradingSession = {
+    id: 'live', name: 'Tonight', status: 'active', startedAt: liveStart, ticketCounter: 1, pausedMs: 0,
+  };
+  const todayOrders = [...pastOrders, sale('live', 1, liveStart + 10 * MINUTE_, 300)];
+  const at = (over: Partial<TradingSession>, now: number, list = [...past, today]) => projectSession({
+    live: { ...today, ...over }, orders: todayOrders, sessions: list, curves, now,
+  });
+  const p = at({}, liveStart + 60 * MINUTE_);
+  check('pace: 50% through a 50% curve projects 2×',
+    p.kind === 'projected' ? [p.p25, p.p50, p.p75] : p, [600, 600, 600]);
+  check('  "similar sessions were 50% done"', p.kind === 'projected' ? p.shareSoFar : p, 0.5);
+  check('  five on the same weekday', p.kind === 'projected' ? [p.basis.kind, p.comparables] : p, ['weekday', 5]);
+
+  // Four is not five: no projection, and it says how many it has.
+  check('pace: four comparables → none, with the count',
+    at({}, liveStart + 60 * MINUTE_, [...past.slice(0, 4), today]), { kind: 'tooFew', have: 4 });
+
+  // Paused for half an hour and resumed: at 1:30 on the wall clock it has
+  // traded 1:00, so it reads the curves at .5 and still projects 600. Reading
+  // them at 1:30 (wall clock) would find 1 and project 300 — the wrong answer.
+  const paused = at({ pausedMs: 30 * MINUTE_ }, liveStart + 90 * MINUTE_);
+  check('pace: a pause does not advance the mark',
+    paused.kind === 'projected' ? [paused.elapsedMs, paused.p50] : paused, [HOUR, 600]);
+  check('  wrong answer (wall clock, 300) is not it', paused.kind === 'projected' && paused.p50 === 300, false);
+  // Paused right now, since 1:00: the clock keeps running but trading does not.
+  const pausing = at({ status: 'paused', pausedAt: liveStart + 60 * MINUTE_ }, liveStart + 3 * HOUR);
+  check('  a pause in progress does not either', pausing.kind === 'projected' ? pausing.elapsedMs : pausing, HOUR);
+
+  // At 0:15 every curve is still at 0 — dividing by it is the error.
+  check('pace: too early to divide by a share', at({}, liveStart + 15 * MINUTE_).kind, 'tooEarly');
+  check('pace: nothing sold yet', projectSession({
+    live: today, orders: pastOrders, sessions: [...past, today], curves, now: liveStart + 60 * MINUTE_,
+  }).kind, 'noSales');
+
+  // A past session that paused overnight. Rs 100 at 0:30, a 10-hour pause
+  // from 1:00, Rs 300 at 11:30 on the wall clock, ended at 12:00. Gaps:
+  // 0:30, 11:00, 0:30 — the 10 hours fold into the 11-hour gap, so the second
+  // sale is at 11:30 − 10:00 = 1:30 of trading, and the curve is 2:00 long
+  // (9 marks). Counting the night would make it 12:00 long (49 marks).
+  const night = paceSession('night', T, { endedAt: T + 12 * HOUR, pausedMs: 10 * HOUR });
+  const nightOrders = [sale('night', 1, T + 30 * MINUTE_, 100), sale('night', 2, T + 11.5 * HOUR, 300)];
+  check('pace: the pause folds into the longest gap',
+    tradingOffsets(night, nightOrders.map(o => o.timestamp)), [30 * MINUTE_, 90 * MINUTE_]);
+  const nightCurve = paceCurve(night, nightOrders)!;
+  check('  so the curve is two hours, not twelve', nightCurve.shares.length, 9);
+  check('  and is .25 until 1:30, then done', [nightCurve.shares[5], nightCurve.shares[6]], [0.25, 1]);
+
+  // Tiers: three earlier days of this event are not enough, so the weekday
+  // tier (five) is used; with five event days, the event wins.
+  const eventDays = [5, 6, 7].map(k => paceSession(`e${k}`, T + k * WEEK + 24 * HOUR, { eventId: 'mkt' }));
+  check('comparables: 3 event days → weekday',
+    comparableSessions([...past, ...eventDays], { eventId: 'mkt', startedAt: liveStart }).basis.kind, 'weekday');
+  const moreDays = [8, 9].map(k => paceSession(`e${k}`, T + k * WEEK + 24 * HOUR, { eventId: 'mkt' }));
+  check('comparables: 5 event days → event',
+    comparableSessions([...past, ...eventDays, ...moreDays], { eventId: 'mkt', startedAt: liveStart }).basis.kind, 'event');
+  // Ten sessions, most recent eight, newest first.
+  const ten = [...past, ...eventDays, ...moreDays];
+  check('comparables: the newest eight', sessionsLike(ten, { kind: 'all' }).map(s => s.id),
+    ['e9', 'e8', 'e7', 'e6', 'e5', 'p4', 'p3', 'p2']);
+
+  // Break-even off the p50 curve, scaled through Rs 300 at 1:00 (share .5).
+  // Rs 450 needs share .5 × 450/300 = .75. The curve is .5 at 1:15 and 1 at
+  // 1:30, so .75 is halfway: 1:22:30 = 82.5 minutes of trading.
+  if (p.kind === 'projected') {
+    check('break-even: read off the p50 curve', breakEvenEta(p, 450), { kind: 'at', tradingMs: 82.5 * MINUTE_ });
+    check('  already covered', breakEvenEta(p, 250), { kind: 'passed' });
+    // Rs 700 needs share 1.17 — more than a whole day.
+    check('  more than the curve ever reaches', breakEvenEta(p, 700), { kind: 'unlikely' });
+  }
+}
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);
