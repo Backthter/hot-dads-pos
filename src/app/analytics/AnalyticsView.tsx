@@ -520,6 +520,21 @@ export function AnalyticsView(props: AnalyticsViewProps) {
    * once as its starting filter; the user can change it from there.
    */
   const [stockPreset, setStockPreset] = useState<StockHistoryPreset | null>(null);
+  const clearStockPreset = useCallback(() => setStockPreset(null), []);
+
+  /**
+   * History · Stock's lines: the period's movements, newest first.
+   *
+   * Every row, reversed ones included — whether to show them is the screen's
+   * toggle, and filtering here would leave it nothing to toggle. Bounded by the
+   * same range the Inventory table summed over, so a tapped figure and the
+   * lines it opens add up.
+   */
+  const stockHistoryRows = useMemo(
+    () => movements
+      .filter(m => m.timestamp >= range.start && m.timestamp < range.end)
+      .sort((a, b) => b.timestamp - a.timestamp),
+    [movements, range]);
 
   const revenuePerHour = resolved.tradingHours > 0
     ? current.netRevenue / resolved.tradingHours : null;
@@ -703,6 +718,10 @@ export function AnalyticsView(props: AnalyticsViewProps) {
                 onToggleMoneyWiden={setMoneyWidened}
                 revenueLocked={revenueLocked}
                 onOpenExplainer={() => setSub('explainer')}
+                stockRows={stockHistoryRows}
+                stockMoneyHidden={lock.moneyHidden}
+                stockPreset={stockPreset}
+                onStockPresetUsed={clearStockPreset}
               />
             )}
           </AnimatePresence>

@@ -1,12 +1,13 @@
 import { motion } from 'motion/react';
-import { Panel } from '../AnalyticsUI';
 import { SegmentedControl } from '../../ui';
 import { OrdersExplorer } from '../OrdersExplorer';
 import { MoneyLedger } from '../MoneyLedger';
+import { StockHistory } from '../StockHistory';
+import type { StockHistoryPreset } from './InventoryTab';
 import { HISTORY_SOURCES, type HistorySource } from './model';
 import type { MoneyLedgerResult, MoneyRow } from '../metrics';
 import type {
-  MenuItem, Order, StockItem, TradingEvent, TradingSession,
+  MenuItem, Order, StockItem, StockMovement, TradingEvent, TradingSession,
 } from '../../types';
 
 /**
@@ -17,23 +18,19 @@ import type {
  * more likely to want "what happened on Saturday" than "the orders screen".
  *
  * Orders is `OrdersExplorer`, moved in 1C-i and otherwise unchanged; Money is
- * the ledger 1C-iii-b built. Stock is still an empty state naming the phase
- * that fills it rather than hidden until it works: a selector that grows
- * options later is a selector nobody knows to look for, and being told a thing
- * is coming is more use than being shown a control with one option on it.
+ * the ledger 1C-iii-b built; Stock is the ledger of the shelf, 1C-iv's.
  *
- * The phase Stock's state names is load-bearing copy and was wrong from the 1C
- * resequencing until 1C-iii-a. See the note in `tabs/model.ts`.
- *
- * The lock is per source, not per tab. Orders and Stock are open with the
- * revenue PIN set — Stock because it is quantities, Orders because it always
- * was — and Money is closed entirely. `AnalyticsView` resolves that before this
- * renders; nothing here reads `revenueLocked` to decide, only to pass it on to
- * `OrdersExplorer`, which hides the money *inside* its own rows.
+ * The lock is per source, not per tab. Orders is open with the revenue PIN set
+ * because it always was; Stock draws with its Cost column withheld, because it
+ * is quantities with one money column; Money is closed entirely.
+ * `AnalyticsView` resolves that before this renders; nothing here reads
+ * `revenueLocked` to decide, only to pass it on to `OrdersExplorer`, which
+ * hides the money *inside* its own rows.
  */
 export function HistoryTab({
   source, onChangeSource, orders, menuItems, sessions, events, stockItems,
   ledger, moneyWidened, onToggleMoneyWiden, revenueLocked, onOpenExplainer,
+  stockRows, stockMoneyHidden, stockPreset, onStockPresetUsed,
 }: {
   source: HistorySource;
   onChangeSource: (next: HistorySource) => void;
@@ -49,6 +46,12 @@ export function HistoryTab({
   revenueLocked: boolean;
   /** Money is where "which of these is what stock cost me" gets asked. */
   onOpenExplainer: () => void;
+  /** Ledger lines in the period, newest first, from the memo wall. */
+  stockRows: StockMovement[];
+  /** The Cost column under the PIN (ADR-019), resolved by `AnalyticsView`. */
+  stockMoneyHidden: boolean;
+  stockPreset: StockHistoryPreset | null;
+  onStockPresetUsed: () => void;
 }) {
   return (
     <motion.div
@@ -85,19 +88,15 @@ export function HistoryTab({
       )}
 
       {source === 'stock' && (
-        <Panel title="Stock history" subtitle="Every delivery, sale, waste line and count — arriving in Phase 1C-iv">
-          <div className="flex flex-col gap-[10px] py-[10px]" data-history-empty="stock">
-            <p className="text-[var(--app-text-secondary)] text-[14px] leading-[21px] max-w-[620px]">
-              The stock ledger already records every movement — what arrived, what a sale
-              took off the shelf, what was thrown away and what a count found. This is
-              where it becomes searchable the way orders are.
-            </p>
-            <p className="text-[var(--app-text-muted)] text-[13px] leading-[19px] max-w-[620px]">
-              Until then you can see a single item&rsquo;s movements from the Inventory
-              section.
-            </p>
-          </div>
-        </Panel>
+        <div className="flex-1 min-h-0">
+          <StockHistory
+            rows={stockRows}
+            stockItems={stockItems}
+            moneyHidden={stockMoneyHidden}
+            preset={stockPreset}
+            onPresetUsed={onStockPresetUsed}
+          />
+        </div>
       )}
 
       {source === 'money' && (

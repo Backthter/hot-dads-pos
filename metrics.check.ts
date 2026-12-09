@@ -26,10 +26,12 @@ import {
 } from './src/db/tradingEventRows';
 import { renderCell, visibleColumns } from './src/app/analytics/DataTable';
 import {
-  applyFilter, describeGroup, fieldsFor, moneyFields,
+  applyFilter, describeGroup, fieldsFor, moneyFields, stockFields,
   type Condition, type Group, type Operator,
 } from './src/app/analytics/filters';
 import { chargeDetail, kindLabel } from './src/app/analytics/MoneyLedger';
+import { presetGroup, undoPartner, visibleStockRows } from './src/app/analytics/StockHistory';
+import { buildDemoSnapshot } from './demo/data';
 import type { DataColumn } from './src/app/analytics/DataTable';
 import { resolveScope, type Scope } from './src/app/analytics/scope';
 import {
@@ -2243,6 +2245,40 @@ check('  margin today, weighted by units', food.marginToday, 73.33);
 check('  its share is the sum of its items', food.shareOfProfit, 1);
 check('business: a partly uncosted category is unknown',
   [drinks.cost, drinks.shareOfProfit, drinks.realisedMargin], [null, null, null]);
+
+/* --------------------------------------------------------- history · stock */
+// The same thirteen lines as the inventory table above. Four carry `reversed`:
+// the undone delivery i2 and its reversal i3, the undone count i10 and i11.
+const stockList = stockFields(invShelf);
+check('stock history: undone lines hidden by default',
+  visibleStockRows(invLedger, false).map(r => r.id),
+  ['i1', 'i4', 'i5', 'i6', 'i7', 'i8', 'i9', 'c1', 'c2']);
+check('  and every line with Show undone', visibleStockRows(invLedger, true).length, 13);
+// Adjacency on the id: the reversal points back, the original is pointed at.
+check('stock history: a reversal shows what it undid',
+  undoPartner(invLedger[2], invLedger)?.id, 'i2');
+check('  and the original shows what undid it', undoPartner(invLedger[1], invLedger)?.id, 'i3');
+check('  an ordinary line is half of nothing', undoPartner(invLedger[3], invLedger), null);
+// Tapping Patty's Used opens sold + returned: i4, i5, i6 and the return i7.
+// 5 + 5 + 10 − 2 = 18, the same figure the table showed.
+const usedOpens = applyFilter(
+  visibleStockRows(invLedger, false),
+  presetGroup({ stockItemId: 'pat', reasons: ['sold', 'returned'] }, invShelf),
+  stockList);
+check('stock history: Used opens the lines behind it', usedOpens.map(r => r.id), ['i4', 'i5', 'i6', 'i7']);
+check('  and they add up to the cell', -usedOpens.reduce((s, r) => s + r.delta, 0), 18);
+// Only a receipt has a cost; a sale is null, never 0. i1 is 50 at Rs 100.
+const costField = stockList.find(f => f.id === 'cost')!;
+check('stock history: a delivery is costed', costField.value(invLedger[0]), 5000);
+check('  a sale has no cost, not Rs 0', costField.value(invLedger[3]), null);
+check('History · Stock hides its money', hides('history', 'stock').moneyHidden, true);
+
+// The demo shelf: its one undone delivery is out of sight until asked for.
+const demoForStock = buildDemoSnapshot({ now: new Date(2026, 11, 9, 15).getTime() });
+const demoReversed = demoForStock.stockMovements.filter(m => m.reversed).length;
+check('demo: the reversed pair exists', demoReversed, 2);
+check('  and is hidden from History · Stock by default',
+  visibleStockRows(demoForStock.stockMovements, false).some(m => m.reversed), false);
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);

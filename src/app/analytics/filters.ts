@@ -1,8 +1,10 @@
-import { orderMoney } from './metrics';
+import { isReceipt, orderMoney, receiptValue } from './metrics';
 import { COST_BASIS_LABEL } from '../lib/sessions';
+import { MOVEMENT_LABELS } from '../lib/inventory';
 import type { MoneyRow } from './metrics';
 import type {
-  CostBasis, MenuItem, Order, StockItem, TradingEvent, TradingSession,
+  CostBasis, MenuItem, Order, StockItem, StockMovement, StockMovementReason, TradingEvent,
+  TradingSession,
 } from '../types';
 
 /**
@@ -234,6 +236,51 @@ export function moneyFields(
     { id: 'item', label: 'Stock item', group: 'Where', kind: 'enum',
       options: stockItems.map(i => ({ value: i.name, label: i.name })),
       value: r => (r.stockItemId ? stockName.get(r.stockItemId) ?? '' : '') },
+  ];
+}
+
+/**
+ * The same language, over the stock ledger (1C-iv).
+ *
+ * A third field list rather than a third builder — the handoff from 1C-iii-b
+ * was explicit that the tree, the operators and the sentence are shared, and
+ * only the fields are a screen's own.
+ *
+ * *What happened* is matched on the label the screen shows, not on the stored
+ * reason, so a saved search reads "What happened is Waste" and survives the
+ * day a label is reworded only if the search is reworded with it — the same
+ * trade the order fields make with names.
+ */
+export function stockFields(stockItems: StockItem[] = []): FieldDef<StockMovement>[] {
+  const stockName = new Map(stockItems.map(i => [i.id, i.name]));
+  const reasons = Object.keys(MOVEMENT_LABELS) as StockMovementReason[];
+
+  return [
+    { id: 'item', label: 'Stock item', group: 'Row', kind: 'enum',
+      options: stockItems.map(i => ({ value: i.name, label: i.name })),
+      value: m => stockName.get(m.stockItemId) ?? '' },
+    { id: 'reason', label: 'What happened', group: 'Row', kind: 'enum',
+      options: reasons.map(r => ({ value: MOVEMENT_LABELS[r], label: MOVEMENT_LABELS[r] })),
+      value: m => MOVEMENT_LABELS[m.reason] },
+    { id: 'note', label: 'Note', group: 'Row', kind: 'text', value: m => m.note ?? '' },
+    { id: 'undone', label: 'Undone', group: 'Row', kind: 'enum',
+      options: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }],
+      value: m => (m.reversed ? 'yes' : 'no') },
+
+    { id: 'change', label: 'Change', group: 'Quantity', kind: 'number', value: m => m.delta },
+    { id: 'level', label: 'Level after', group: 'Quantity', kind: 'number', value: m => m.resulting },
+
+    // Only a receipt has a cost. Anything else is null, never 0 — a sale did
+    // not cost nothing, it is simply not what this column is about.
+    { id: 'cost', label: 'Cost', group: 'Money', kind: 'money',
+      value: m => (isReceipt(m) ? receiptValue(m, stockItems) : null) },
+
+    { id: 'date', label: 'Date', group: 'Time', kind: 'date', value: m => m.timestamp },
+    { id: 'hour', label: 'Hour of day', group: 'Time', kind: 'number',
+      value: m => new Date(m.timestamp).getHours() },
+    { id: 'weekday', label: 'Weekday', group: 'Time', kind: 'enum',
+      options: WEEKDAYS.map(d => ({ value: d, label: d })),
+      value: m => WEEKDAYS[new Date(m.timestamp).getDay()] },
   ];
 }
 
