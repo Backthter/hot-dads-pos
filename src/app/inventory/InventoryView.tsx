@@ -181,6 +181,7 @@ export function InventoryView({
               <motion.button
                 layout
                 onClick={() => setShowReorder(true)}
+                aria-label={`${lowCount} low — open the reorder list`}
                 data-open-reorder
                 className="flex items-center gap-[8px] px-[15px] h-[46px] rounded-[11px] text-[14px] font-bold border"
                 style={{ borderColor: DANGER, background: alpha(DANGER, 0.13), color: DANGER }}
@@ -188,7 +189,12 @@ export function InventoryView({
                 transition={{ duration: 1.6, repeat: Infinity, repeatType: 'mirror' }}
               >
                 <ClipboardList size={17} />
-                {lowCount} low · reorder
+                {/* Below lg, the icon and the count (Phase 5, D6). The count
+                    stays: it is the warning, not the button's name. */}
+                <span>
+                  {lowCount}
+                  <span className="hidden lg:inline"> low · reorder</span>
+                </span>
               </motion.button>
             </Tooltip>
           )}

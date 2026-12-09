@@ -75,9 +75,11 @@ await click('[data-menu-tile="Chicken"]');
 await click('[data-pay="Transfer"]', 1200);
 await step('board after 2nd', '[data-section="preparing"]');
 
-// ---- All Orders + session
-await page.keyboard.press('Alt+ArrowLeft'); await page.waitForTimeout(700);
-await click('[data-home-tile="orders"]', 1000);
+// ---- All orders + session
+// Take order and All orders are two tabs of one Orders section since Phase 5
+// (ADR-041); there is no All Orders tile on the home screen any more, so the
+// script moves between them by tab rather than by going home and back.
+await click('[data-orders-tab="all"]', 1000);
 await click('[data-session-start]', 500);
 const nameInput = page.locator('[data-session-name-input]');
 if (await nameInput.count()) { await nameInput.fill('Test market'); }
@@ -85,15 +87,13 @@ await click('[data-session-start-confirm]', 900);
 await step('session bar', '[data-session-bar="active"]');
 
 // ---- third order lands in the session, and is numbered from 1 for the kitchen
-await page.keyboard.press('Alt+ArrowLeft'); await page.waitForTimeout(700);
-await click('[data-home-tile="order"]', 900);
+await click('[data-orders-tab="take"]', 900);
 await click('[data-menu-tile="Burger"]');
 await click('[data-pay="Cash"]', 1200);
 await step('board with session numbering', '[data-section="preparing"]');
 
 // ---- void the first ticket, twice-press
-await page.keyboard.press('Alt+ArrowLeft'); await page.waitForTimeout(600);
-await click('[data-home-tile="orders"]', 1000);
+await click('[data-orders-tab="all"]', 1000);
 const voidBtn = page.locator('[data-void-order]').first();
 if (await voidBtn.count()) {
   await voidBtn.click(); await page.waitForTimeout(300);

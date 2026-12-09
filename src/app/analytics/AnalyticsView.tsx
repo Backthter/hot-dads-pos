@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
-import { Boxes, Coins, History as HistoryIcon, ShoppingBag } from 'lucide-react';
+import { Boxes, Coins, History as HistoryIcon, Package, ShoppingBag } from 'lucide-react';
 import { Screen } from './AnalyticsUI';
 import { NavActions, NavSlot, NavTab, NavTabs } from '../components/Navigation';
 import { useStickyState } from '../lib/screenState';
@@ -679,7 +679,11 @@ export function AnalyticsView(props: AnalyticsViewProps) {
           {resolved.sessionScoped && (
             <Tooltip label="Count the stock you bought since you last traded as a cost of this one. Off, only the ingredients actually eaten are counted.">
               <span className="flex items-center gap-[8px] pl-[12px] pr-[13px] h-[46px] rounded-[11px] border border-[var(--app-border)] bg-[var(--app-bg-darker)]">
-                <span className="text-[var(--app-text-secondary)] text-[13px] font-semibold whitespace-nowrap">
+                {/* Below lg the words go and an icon stands in (Phase 5, D6),
+                    so the toggle is never a bare switch with nothing beside it.
+                    The toggle keeps its own label for a screen reader. */}
+                <Package size={16} className="lg:hidden text-[var(--app-text-secondary)]" aria-hidden />
+                <span className="hidden lg:inline text-[var(--app-text-secondary)] text-[13px] font-semibold whitespace-nowrap">
                   Earlier stock
                 </span>
                 <Toggle

@@ -451,7 +451,7 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
     setOrderCounter(c => c + 1);
     explainNotUndoable(
       `Order #${order.orderNumber} rung up`,
-      'Rung-up orders are not undone with Ctrl+Z. Void it from All Orders if it was a mistake.',
+      'Rung-up orders are not undone with Ctrl+Z. Void it from its ticket on the board if it was a mistake.',
       'checkout',
     );
     clearCart();
@@ -595,7 +595,7 @@ export function useOrders(core: StateCore, deps: OrdersDeps) {
     setOrderCounter(c => c + 1);
     explainNotUndoable(
       `Order #${newOrder.orderNumber} rung up`,
-      'Rung-up orders are not undone with Ctrl+Z. Void it from All Orders if it was a mistake.',
+      'Rung-up orders are not undone with Ctrl+Z. Void it from its ticket on the board if it was a mistake.',
       'checkout',
     );
 

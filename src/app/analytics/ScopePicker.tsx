@@ -133,7 +133,7 @@ export function ScopePicker({
                 there was simply nothing to scope by yet. */}
             {groups.length === 0 && (
               <PopoverNote>
-                No sessions yet. Start one from All Orders and it will appear here — everything
+                No sessions yet. Start one from Orders → All orders and it will appear here — everything
                 sold during it can then be reported on its own, and several sessions can be
                 grouped together as one event.
               </PopoverNote>

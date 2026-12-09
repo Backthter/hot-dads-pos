@@ -18,7 +18,6 @@ export interface InventoryScreenProps {
   orders: Order[];
   sessions: TradingSession[];
   events: TradingEvent[];
-  onOtherBoard: () => void;
   /** A menu item to open Recipes on, arrived at from the Settings menu row. */
   assignTarget?: string | null;
   /** Called once the target has been acted on, so it is not honoured twice. */
@@ -26,11 +25,11 @@ export interface InventoryScreenProps {
 }
 
 export function InventoryScreen({
-  menu, stock, onPrintReorder, orders, sessions, events, onOtherBoard, assignTarget, onAssignTargetTaken,
+  menu, stock, onPrintReorder, orders, sessions, events, assignTarget, onAssignTargetTaken,
 }: InventoryScreenProps) {
   return (
 
-  <ScreenShell section="inventory" onOtherBoard={onOtherBoard}>
+  <ScreenShell section="inventory">
     <InventoryView
       stockItems={stock.state.stockItems}
       menuItems={menu.state.menuItems}

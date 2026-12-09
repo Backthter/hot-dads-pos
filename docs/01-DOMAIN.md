@@ -88,7 +88,7 @@ never inferred (ADR-032). Absent is not a burger. An add-on can carry it.
 **The tally** is what the grill has to make: items (deals expanded, add-ons not
 counted), burgers, and burgers by size. An add-on's patties land on its parent's
 burgers one burger at a time. Shown under each ticket, in each board section's
-header, and above the pay buttons in Order Mode — `7 items · 3 burgers — 1
+header, and above the pay buttons in Take order — `7 items · 3 burgers — 1
 single, 2 double`. It reads the **current** menu: a kitchen display, not a
 historical figure, so it is never stored.
 
@@ -392,7 +392,7 @@ count item has no portion; a piece is its own.
 **No recipe (Phase 2).** `itemsWithoutRecipe` — a menu item that is not a deal
 and has nothing assigned. It sells without touching the shelf and cannot be
 costed. One list behind four surfaces: the Recipes badge, the `!` in Settings
-and on the Order Mode tile (both open Recipes on the item), and the Inventory
+and on the Take order item tile (both open Recipes on the item), and the Inventory
 home tile's *N menu items have no recipe*. Add-ons are on it when they have no
 recipe; deals never are.
 
@@ -820,11 +820,22 @@ lines are rows like any other.
 
 ---
 
-## The two order screens
+## Orders: one section, two screens (Phase 5, ADR-041)
 
-**All Orders (the Orders section) and History · Orders (inside Analytics) are
+**Orders** is the section the shop spends its day in. It has two tabs, like
+Analytics and Inventory: **Take order** (the code's `OrderModeScreen`, view
+`orderMode`, teal) — the board beside the menu and the cart — and **All orders**
+(`BoardScreen`, view `allOrders`, blue) — the whole board with the session
+controls. Until Phase 5 they were two home tiles and a quick-swap button in every
+section's bar. Each tab is still its own view, so switching tab is a step back
+can undo, exactly as a tab change is elsewhere. The section's title reads
+*Orders* on both; its colour, and the lit tab's, say which screen you are on.
+
+## The two order lists (*The two order screens* until Phase 5)
+
+**All orders (a tab of Orders) and History · Orders (inside Analytics) are
 deliberately two screens over the same rows, and neither is a duplicate of the
-other.** All Orders is operational: it is the board, it is what a till operator
+other.** All orders is operational: it is the board, it is what a till operator
 works from during service, it moves tickets between stages and voids them, and
 it is usable without the revenue PIN because a kitchen cannot stop working
 because the manager is out. History · Orders is reporting: it searches every
@@ -836,6 +847,10 @@ Said here because the resemblance is close enough to look like an oversight. A
 later session tidying the app will otherwise notice two order lists, merge them,
 and produce one screen that is either a board with reporting bolted on or a
 report that a cashier cannot open.
+
+Phase 5's merge is **not** this one. It put Take order and All orders — two
+operational screens of the same board — into one section. History · Orders stays
+in Analytics, behind the lock, for the reasons above.
 
 ---
 

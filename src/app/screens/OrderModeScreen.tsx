@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Banknote, Minus, Pencil, Plus, ShoppingBag, Smartphone, Trash2 } from 'lucide-react';
-import { Navigation, NavSlotHost } from '../components/Navigation';
+import { Navigation, NavSlot, NavSlotHost, OrdersTabs } from '../components/Navigation';
 import { Section } from '../components/Section';
 import { ParkedSidebar } from '../components/ParkedSidebar';
 import { DiscountField } from '../components/DiscountField';
@@ -19,7 +19,8 @@ import type { MenuHandle, OrdersHandle } from '../state';
 import type { MenuItem, Order, StockItem } from '../types';
 
 /**
- * Order Mode: the board on the left, the parked orders beside it, the menu and
+ * Take order — the first tab of Orders (ADR-041), still called Order Mode in
+ * the code: the board on the left, the parked orders beside it, the menu and
  * the cart on the right.
  *
  * This is the screen the shop spends its day in, so everything here is sized
@@ -39,7 +40,6 @@ export interface OrderModeScreenProps {
   tapToExpandParked: boolean;
   discountRequiresPin: boolean;
   onLogOversell: (menuItem: MenuItem, bottleneckStockItemId: string | undefined) => void;
-  onOtherBoard: () => void;
   onOpenInventory: () => void;
   /** Voids at once and says so; undo is the safety net (ADR-030). */
   onVoidOrder: (orderId: string) => void;
@@ -49,7 +49,7 @@ export interface OrderModeScreenProps {
 
 export function OrderModeScreen({
   orders, menu, lowStockItems, liveSessionId, grillPatties, activeTaxRate,
-  tapToExpandParked, discountRequiresPin, onLogOversell, onOtherBoard, onOpenInventory,
+  tapToExpandParked, discountRequiresPin, onLogOversell, onOpenInventory,
   onVoidOrder, onOpenRecipe,
 }: OrderModeScreenProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -118,7 +118,10 @@ export function OrderModeScreen({
         {/* Left Panel - Tickets */}
         <div className="bg-[var(--app-bg)] flex flex-col h-full pr-px border-r border-[var(--app-border)]" style={{ flex: 1, minWidth: 0 }}>
           <NavSlotHost>
-            <Navigation section="order" onOtherBoard={onOtherBoard} isOrderMode />
+            <Navigation section="order" />
+            <NavSlot>
+              <OrdersTabs />
+            </NavSlot>
           </NavSlotHost>
 
           <div

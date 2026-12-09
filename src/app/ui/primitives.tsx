@@ -66,12 +66,19 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   hint?: string;
   /** Overrides the section colour for this one control. */
   tone?: string;
+  /**
+   * Below the `lg` breakpoint the label hides and the button is its icon
+   * (Phase 5, D6). For labelled actions in the nav bar, which is narrowest in
+   * Take order, where it spans only the board column. The label is gone when
+   * this applies, so pass an `aria-label` with it.
+   */
+  iconOnlyBelowLg?: boolean;
   children?: ReactNode;
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button({
   variant = 'secondary', size = 'md', icon, trailing, active = false, block = false,
-  hint, tone, children, style, disabled, className = '', ...rest
+  hint, tone, iconOnlyBelowLg = false, children, style, disabled, className = '', ...rest
 }, ref) {
   const section = useSection();
   const reduced = useReducedMotion();
@@ -171,7 +178,12 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
           passes its own icon as part of the label — `<Button><Plus /> Add</Button>`
           — used to get the icon stacked on top of the words. */}
       {children && (
-        <span className="flex items-center min-w-0 truncate" style={{ gap: metrics.gap }}>
+        // `hidden`, not an empty span: a hidden flex item takes no gap, so the
+        // icon and the chevron sit as close as they would with no label.
+        <span
+          className={`${iconOnlyBelowLg ? 'hidden lg:flex' : 'flex'} items-center min-w-0 truncate`}
+          style={{ gap: metrics.gap }}
+        >
           {children}
         </span>
       )}

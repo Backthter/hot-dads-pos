@@ -1930,3 +1930,51 @@ was not given after the rest, so a category that appears mid-drag is not lost.
 **Rejected:** *Committing on pointer-up* — better than every move, but a
 reordering session of three drags would still be three undo steps for one
 intention, and the till would still change while Settings was open.
+
+## ADR-041 — Orders is one section with two screens
+
+**Status:** accepted · 2026-12 · Phase 5 · `V1-PERSONAL.md` Phase 5
+
+**Context:** Taking orders and watching them were two home tiles (*Order*, *All
+Orders*) and a quick-swap button in every section's bar (`data-nav-orders`) that
+jumped between them — from Settings or Analytics it went to Order Mode, from
+Order Mode to All Orders. They are one job: the same board, seen from the
+counter and from the kitchen. Every other section with more than one screen
+(Analytics, Inventory, Settings) keeps them as tabs in the bar.
+
+**Decision:**
+
+- One home tile, **Orders** (id `order`, teal, opening on Take order), carrying
+  the board count and badge the All Orders tile had. Home is *Orders · Inventory
+  · Analytics · Settings*, in a 3 × 3 grid with Orders two columns wide.
+- Inside, the standard tabs: `[ Take order ] [ All orders ]` (`OrdersTabs` in
+  `Navigation.tsx`). **Each tab is still its own `View`** (`orderMode`,
+  `allOrders`), and switching is `navigate`. The two screens are laid out
+  differently — in Take order the bar spans only the board column, because the
+  cart runs the full height beside it — and `useOrders` already sends an edit to
+  Take order by view. `navigate` puts a step on the back stack exactly as
+  `useTabStep` does for a tab elsewhere, so back from All orders lands on Take
+  order.
+- Both colours survive: each tab carries its own screen's colour as its tone
+  (teal, blue), and the bar's title — *Orders* on both — wears the screen's.
+- The quick-swap button is removed; it had nothing left to jump between. The
+  bar becomes `[‹ back] [⌂ Home] ··· tabs / actions ··· │ [↶][↷] [TITLE]`: Home
+  56 px with a 28 px icon, the title at the far end after undo/redo, the divider
+  immediately left of undo/redo, the gradient gone (flat `var(--app-bg)`, the
+  coloured hairline kept). Labelled actions in the bar drop their words below
+  `lg` (`Button`'s `iconOnlyBelowLg`).
+
+**Rejected:**
+
+- *One view, `orders`, with the tab as state inside it.* It would put two
+  screens with different bars and layouts under one page, rewrite `useOrders`'
+  navigation to Take order, and change `useSettings`' view-based behaviour —
+  for a back stack that behaves the same either way.
+- *A right-inset on `NavSlotTarget` for Take order* (the plan's D3), so the
+  title sits against the sidebar rather than over the cart. In this code the bar
+  is inside the board column; its far end is already the parked sidebar's edge,
+  and an inset of the sidebar's width would push the title off it.
+
+**Not this:** History · Orders stays in Analytics. It is the other order list,
+reporting rather than operational, and `01-DOMAIN.md` says why it is not to be
+merged with the board.
