@@ -19,7 +19,9 @@ import {
 import type { ComparableBasis, Projection } from './src/app/analytics/forecast';
 import { describeBasis, describePace } from './src/app/analytics/tabs/PacePanel';
 import { basisFromKey, basisKey, prepPrintLines } from './src/app/inventory/PrepSheet';
-import { buildMovement, effectiveMovements, postMovements } from './src/app/lib/inventory';
+import {
+  buildMovement, effectiveMovements, formatBase, formatQuantityLabel, formatWithPortion, itemsWithoutRecipe, parseQuantity, pluralLabel, postMovements,
+} from './src/app/lib/inventory';
 import {
   allEvents, costEntryIsCoherent, costsFiledAgainstEvent, costsForEvent, describeCostItems,
   describeCostTarget, endSession, eventGroups, eventStatus, needsRefiling, pauseSession,
@@ -31,6 +33,7 @@ import {
 import {
   TRADING_EVENT_COLUMNS, tradingEventFromRow, tradingEventToRow,
 } from './src/db/tradingEventRows';
+import { parsePortion } from './src/db/persistence';
 import { renderCell, visibleColumns } from './src/app/analytics/DataTable';
 import {
   applyFilter, describeGroup, fieldsFor, moneyFields, stockFields,
@@ -48,6 +51,8 @@ import { isDealItem } from './src/app/lib/menu';
 import { formatTicket } from './src/print/printTicket';
 import { pickerOrder } from './src/app/inventory/StockPicker';
 import { recipeOrder } from './src/app/inventory/AssignScreen';
+import { inventoryCaption } from './src/app/components/HomeScreen';
+import { takeOffRefusal } from './src/app/inventory/ItemSheet';
 import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
 import { resolveScope, type Scope } from './src/app/analytics/scope';
@@ -2528,7 +2533,9 @@ check('sumTallies adds field by field',
 
 /* ----------------------------------------------------- the ingredient picker */
 // The demo shelf: Beef patty, Chicken fillet, Burger bun, Cheese slice,
-// Potatoes, Coke can, Sprite can, Napkins. "bu" is in Burger bun and nothing
+// Potatoes, Coke can, Sprite can, Napkins — and, from Phase 2, Beef mince.
+// It comes first alphabetically ("Beef m" < "Beef p"), so the untaken three
+// are Beef mince, Beef patty, Chicken fillet. "bu" is in Burger bun and nothing
 // else — not in "Beef patty", whose letters are b…u but not together.
 const demoShelf = demoForStock.stockItems;
 check('picker: "bu" finds Burger bun only',
@@ -2537,7 +2544,7 @@ check('picker: case does not matter', pickerOrder(demoShelf, new Set(), 'BU').ma
 // Taken items sort after every untaken one, whatever their names.
 const pickTaken = pickerOrder(demoShelf, new Set(['s-bun', 's-cheese']), '').map(i => i.name);
 check('picker: taken items go last', pickTaken.slice(-2), ['Burger bun', 'Cheese slice']);
-check('  the rest alphabetical', pickTaken.slice(0, 3), ['Beef patty', 'Chicken fillet', 'Coke can']);
+check('  the rest alphabetical', pickTaken.slice(0, 3), ['Beef mince', 'Beef patty', 'Chicken fillet']);
 check('picker: an empty query is the whole shelf', pickerOrder(demoShelf, new Set(), '  ').length, demoShelf.length);
 
 /* ---------------------------------------------------------- the Recipes grid */
@@ -2555,6 +2562,13 @@ check('  the rest alphabetical', recipes.slice(1, 4), ['Beef Deluxe', 'Chicken B
 // at the 1G cut line, before the item sheet and the Shelf: waste Rs 1,564.22,
 // count variance Rs 215.93, stock bought Rs 205,257, shelf value Rs 33,890.07
 // with one uncosted item. The demo is anchored to local midnight (UTC+5 here).
+//
+// Phase 2 added one item to the demo, Beef mince, bought once — 4,200 g for
+// Rs 6,720 — and in no recipe. So the 1G figures stand plus exactly that and
+// nothing else: bought 205,257 + 6,720 = 211,977; on the shelf 4,200 g at
+// Rs 1.60 = 6,720, so 33,890.07 + 6,720 = 40,610.07. Waste and variance do
+// not move. Any other difference is a stock figure that moved.
+const MINCE = 6720;
 {
   const all = { start: 0, end: Number.MAX_SAFE_INTEGER, label: 'All' };
   const shrink = shrinkageValue(demoForStock.stockMovements, demoForStock.stockItems, all);
@@ -2562,8 +2576,13 @@ check('  the rest alphabetical', recipes.slice(1, 4), ['Beef Deluxe', 'Chicken B
   check('1G: waste and variance unchanged',
     [Math.round(shrink.waste * 100) / 100, Math.round(shrink.variance * 100) / 100], [1564.22, 215.93]);
   check('  stock bought unchanged',
-    stockPurchasesValue(demoForStock.stockMovements, demoForStock.stockItems, 0, Number.MAX_SAFE_INTEGER), 205257);
-  check('  shelf value unchanged', [Math.round(held.total * 100) / 100, held.uncosted], [33890.07, 1]);
+    stockPurchasesValue(demoForStock.stockMovements, demoForStock.stockItems, 0, Number.MAX_SAFE_INTEGER), 205257 + MINCE);
+  check('  shelf value unchanged', [Math.round(held.total * 100) / 100, held.uncosted], [33890.07 + MINCE, 1]);
+  const mince = demoForStock.stockItems.find(s => s.id === 's-mince');
+  check('2: demo mince reads 4.2 kg, about 32 patties',
+    mince && [formatQuantityLabel(mince.quantity, mince.unit), formatWithPortion(mince.quantity, mince.unit, mince.portion)],
+    ['4.2 kg', 'about 32 patties']);
+  check('  and is in no recipe', demoForStock.stockAssignments.some(a => a.stockItemId === 's-mince'), false);
 }
 
 /* ------------------------------------------------------ quantile (1E, Task 1) */
@@ -2884,6 +2903,102 @@ console.log('\nIdle cutoff');
     order({ id: 'w', sessionId: 'j', timestamp: T + 230 * M }),
   ], T + 30 * HOUR);
   check('idle: by session, a void counts as activity', many.map(s => s.endedAt), [T + 150 * M, T + 4 * HOUR]);
+}
+
+/* ------------------------------------------------- Phase 2: units, portions */
+{
+  console.log('\nPhase 2 — parseQuantity, one field for every unit');
+  // 1.5 × 1000 = 1500 g.
+  check('qty: "1.5kg" on a g item → 1500', parseQuantity('1.5kg', 'g'), { base: 1500, unit: 'kg' });
+  check('qty: "1.5 KG" — any case, any spacing', parseQuantity('1.5 KG', 'g'), { base: 1500, unit: 'kg' });
+  check('qty: "500" on a g item is grams', parseQuantity('500', 'g'), { base: 500, unit: 'g' });
+  // 2 × 1000 = 2000 ml.
+  check('qty: "2 L" on an ml item → 2000', parseQuantity('2 L', 'ml'), { base: 2000, unit: 'L' });
+  check('qty: "250 ml" stays 250', parseQuantity('250 ml', 'ml'), { base: 250, unit: 'ml' });
+  check('qty: "12" on a pcs item is pieces', parseQuantity('12', 'pcs'), { base: 12, unit: 'pcs' });
+  const mismatch = parseQuantity('2 kg', 'pcs');
+  check('qty: "2 kg" on a pcs item is an error', 'error' in mismatch, true);
+  check('  and the error names the mismatch', 'error' in mismatch && /pcs/.test(mismatch.error) && /kg/.test(mismatch.error), true);
+  // The wrong answer: 2 × 1000 read as pieces.
+  check('  wrong answer (2000 pcs) is not it', 'base' in mismatch && mismatch.base === 2000, false);
+  check('qty: "abc" is an error', 'error' in parseQuantity('abc', 'g'), true);
+  check('qty: "0" is zero, not an error', parseQuantity('0', 'g'), { base: 0, unit: 'g' });
+  check('qty: "-5" is an error', 'error' in parseQuantity('-5', 'g'), true);
+  check('qty: "" is an error (nothing typed)', 'error' in parseQuantity('', 'g'), true);
+  check('qty: "3 furlongs" is an error', 'error' in parseQuantity('3 furlongs', 'g'), true);
+  check('qty: "1,500 g" reads the separator', parseQuantity('1,500 g', 'g'), { base: 1500, unit: 'g' });
+  // A 130 g patty: 2 × 130 = 260 g; the label in either number.
+  const patty = { label: 'patty', size: 130 };
+  check('qty: "2 patties" with a 130 g portion → 260', parseQuantity('2 patties', 'g', patty), { base: 260, unit: 'patty' });
+  check('qty: "1 Patty" → 130', parseQuantity('1 Patty', 'g', patty), { base: 130, unit: 'patty' });
+  check('qty: "2 patties" with no portion is an error', 'error' in parseQuantity('2 patties', 'g'), true);
+  check('formatBase: 1500 g reads "1,500 g"', formatBase(1500, 'g'), '1,500 g');
+  check('formatBase: kg is shown as its base', formatBase(2000, 'kg'), '2,000 g');
+
+  console.log('\nPhase 2 — formatWithPortion, a lens on the shelf');
+  // 4200 / 130 = 32.31 → floor 32. Rounding would also give 32; 4250 / 130
+  // = 32.69 separates them: floor 32, round 33.
+  check('portion: 4200 g of 130 g patties', formatWithPortion(4200, 'g', patty), 'about 32 patties');
+  check('portion: 4250 g floors to 32 (round says 33)', formatWithPortion(4250, 'g', patty), 'about 32 patties');
+  // 130 / 130 = 1 exactly — singular.
+  check('portion: exactly one is singular', formatWithPortion(130, 'g', patty), 'about 1 patty');
+  check('portion: none set → null', formatWithPortion(4200, 'g'), null);
+  check('portion: a pcs item never shows one', formatWithPortion(12, 'pcs', { label: 'bun', size: 1 }), null);
+  check('plural: slice, patty, box',
+    [pluralLabel('slice'), pluralLabel('patty'), pluralLabel('box')], ['slices', 'patties', 'boxes']);
+}
+
+/* ------------------------------------------- Phase 2: the portion column */
+{
+  console.log('\nPhase 2 — stock_items.portion, read back');
+  check('portion: JSON reads back whole', parsePortion('{"label":"patty","size":130}'), { label: 'patty', size: 130 });
+  check('portion: NULL is no portion', parsePortion(null), undefined);
+  // A zero size would divide the shelf by zero on every tile: no portion.
+  check('portion: size 0 is no portion', parsePortion('{"label":"patty","size":0}'), undefined);
+  check('portion: no label is no portion', parsePortion('{"label":"  ","size":130}'), undefined);
+  check('portion: garbage is no portion', parsePortion('{not json'), undefined);
+  // A recipe row typed as 1 patty is stored as 130 g. The patty later becomes
+  // 145 g: the stored row is still 130 — it was resolved when it was saved,
+  // and nothing re-reads the text. Re-parsing "1 patty" would say 145, the
+  // wrong answer for a recipe written last week.
+  const stored = parseQuantity('1 patty', 'g', { label: 'patty', size: 130 });
+  check('portion: "1 patty" is stored as 130 g', 'base' in stored ? stored.base : null, 130);
+  check('  a later 145 g patty is a different number', 'base' in stored && stored.base === 145, false);
+}
+
+/* --------------------------------------------- Phase 2: the no-recipe badge */
+{
+  console.log('\nPhase 2 — one list of items with no recipe');
+  // The demo: Water has no recipe on purpose; the Meal Deal has none of its
+  // own but is a deal, so its components stand for it; Extra cheese and Extra
+  // patty have theirs (1F). Napkins and Beef mince are stock, not menu items.
+  const none = itemsWithoutRecipe(demoMenu, demoForStock.stockAssignments).map(m => m.name);
+  check('no recipe: the demo menu → Water only', none, ['Water']);
+  check('  a deal is never on it', none.includes('Meal Deal'), false);
+  // The wrong answer: counting the deal, which has no rows of its own, gives 2.
+  check('  wrong answer (2, counting the deal) is not it', none.length === 2, false);
+  // An add-on with no recipe is on it: it sells without touching the shelf.
+  const sauce: MenuItem = { id: 'm-sauce', name: 'Extra sauce', price: 30, showInOrderMode: true, category: 'Burgers', addOn: {} };
+  check('  an add-on with no recipe is on it',
+    itemsWithoutRecipe([...demoMenu, sauce], demoForStock.stockAssignments).map(m => m.name), ['Water', 'Extra sauce']);
+  check('  and the Recipes grid agrees: Water first', recipeOrder(demoMenu, demoForStock.stockAssignments)[0].name, 'Water');
+
+  console.log('\nPhase 2 — the Inventory home tile');
+  check('home: both', inventoryCaption(2, 3), '2 running low · 3 menu items have no recipe');
+  check('home: one item, singular', inventoryCaption(0, 1), '1 menu item has no recipe');
+  check('home: low only', inventoryCaption(4, 0), '4 running low');
+  check('home: neither', inventoryCaption(0, 0), 'Stock and recipes');
+}
+
+/* ------------------------------------- Phase 2: Use up stops at the shelf */
+{
+  console.log('\nPhase 2 — Use up cannot go below zero');
+  check('use up: 3 of 10 is fine', takeOffRefusal(3, 10, 'pcs'), null);
+  check('use up: all 10 of 10 is fine', takeOffRefusal(10, 10, 'pcs'), null);
+  // 12 of 10 would leave −2: refused, pointing at Count.
+  check('use up: 12 of 10 is refused', takeOffRefusal(12, 10, 'pcs'), 'Only 10 pcs on the shelf. If there are really more, Count it first.');
+  check('use up: in kg as the shelf reads', takeOffRefusal(5000, 4200, 'g'), 'Only 4.2 kg on the shelf. If there are really more, Count it first.');
+  check('use up: nothing left', takeOffRefusal(1, 0, 'pcs'), 'The app thinks there are none left. If there are, Count them first.');
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);

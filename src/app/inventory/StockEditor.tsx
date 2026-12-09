@@ -3,9 +3,10 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Check, Search, Trash2 } from 'lucide-react';
 import { StockIcon, searchIcons, suggestIconId } from './icons';
 import { ACCENT, DANGER, ON_ACCENT, GhostButton, PrimaryButton, ScreenHeader } from './InventoryUI';
-import { UNIT_CHOICES, familyOf, formatQuantityLabel, toBase } from '../lib/inventory';
+import { BASE_UNIT, baseUnitFor, familyOf, formatQuantityLabel, type UnitFamily } from '../lib/inventory';
+import { QuantityField, quantityFrom } from './QuantityField';
 import type { StockItem } from '../types';
-import { capitalizeFirst } from '../ui';
+import { HINT, capitalizeFirst } from '../ui';
 
 interface StockEditorProps {
   /** Undefined when adding a new item. */
@@ -35,7 +36,11 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
   const isNew = !item;
   const [name, setName] = useState(item?.name ?? '');
   const [amount, setAmount] = useState(item ? String(item.quantity) : '');
-  const [unit, setUnit] = useState(item?.unit ?? 'pcs');
+  /**
+   * Always a base unit — pcs, g or ml. The family is the only choice, and only
+   * for a new item (Phase 2, D2); after that kg is a way of typing grams.
+   */
+  const [unit, setUnit] = useState(baseUnitFor(item?.unit ?? 'pcs'));
   /**
    * Blank, not "0".
    *
@@ -59,6 +64,8 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
   const [packetSize, setPacketSize] = useState(item?.packetSize ? String(item.packetSize) : '');
   const [packetLabel, setPacketLabel] = useState(item?.packetLabel || 'Packet');
   const [packetCost, setPacketCost] = useState(item?.packetCost ? String(item.packetCost) : '');
+  const [portionLabel, setPortionLabel] = useState(item?.portion?.label ?? '');
+  const [portionSize, setPortionSize] = useState(item?.portion ? String(item.portion.size) : '');
   const [iconId, setIconId] = useState(item?.iconId ?? 'other');
   const [iconTouched, setIconTouched] = useState(Boolean(item?.iconId));
   const [iconQuery, setIconQuery] = useState('');
@@ -69,8 +76,10 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
   // Until the icon is chosen by hand, it follows the name.
   const effectiveIcon = iconTouched ? iconId : suggestIconId(name);
 
-  const quantity = parseFloat(amount) || 0;
-  const baseQuantity = toBase(quantity, unit);
+  const baseQuantity = quantityFrom(amount, unit) ?? 0;
+  const thresholdBase = quantityFrom(threshold, unit) ?? 0;
+  const packetBase = quantityFrom(packetSize, unit) ?? 0;
+  const portionBase = quantityFrom(portionSize, unit) ?? 0;
   const valid = name.trim().length > 0;
 
   /**
@@ -105,7 +114,7 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
 
   const setAmountSynced = (raw: string) => {
     setAmount(raw);
-    const nextBase = toBase(parseFloat(raw) || 0, unit);
+    const nextBase = quantityFrom(raw, unit) ?? 0;
     if (nextBase <= 0) return;
     if (lastCostEdit === 'lot') {
       const total = parseFloat(lotCost);
@@ -116,15 +125,6 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
     }
   };
 
-  /**
-   * Embedded, the unit can only be restated within its family (g ↔ kg, ml ↔ L):
-   * it says what the threshold and packet are typed in. Switching an existing
-   * item from pieces to grams would relabel its whole ledger without
-   * converting a single movement.
-   */
-  const unitChoices = embedded && item
-    ? UNIT_CHOICES.filter(u => familyOf(u) === familyOf(item.unit))
-    : UNIT_CHOICES;
 
   const preview: StockItem = {
     // Spread first so a field this form does not edit survives a save rather
@@ -132,14 +132,19 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
     ...(item ?? {}),
     id: item?.id ?? 'preview',
     name: name.trim() || 'New item',
-    quantity: embedded && item ? item.quantity : toBase(quantity, unit),
-    unit: familyOf(unit) === 'count' ? 'pcs' : familyOf(unit) === 'mass' ? 'g' : 'ml',
-    lowStockThreshold: toBase(parseFloat(threshold) || 0, unit),
+    quantity: embedded && item ? item.quantity : baseQuantity,
+    unit,
+    lowStockThreshold: thresholdBase,
     costPerUnit: parseFloat(cost) || 0,
-    packetSize: parseFloat(packetSize) > 0 ? toBase(parseFloat(packetSize), unit) : undefined,
-    packetLabel: parseFloat(packetSize) > 0 ? (packetLabel.trim() || 'Packet') : undefined,
-    packetCost: parseFloat(packetSize) > 0 && parseFloat(packetCost) > 0 ? parseFloat(packetCost) : undefined,
+    packetSize: packetBase > 0 ? packetBase : undefined,
+    packetLabel: packetBase > 0 ? (packetLabel.trim() || 'Packet') : undefined,
+    packetCost: packetBase > 0 && parseFloat(packetCost) > 0 ? parseFloat(packetCost) : undefined,
     costUpdatedAt: item?.costUpdatedAt,
+    // A portion only for something weighed or poured; a piece is its own
+    // portion. Both halves or neither — a label with no size divides by zero.
+    portion: familyOf(unit) !== 'count' && portionLabel.trim() && portionBase > 0
+      ? { label: portionLabel.trim().toLowerCase(), size: portionBase }
+      : undefined,
     iconId: effectiveIcon,
   };
 
@@ -182,30 +187,42 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
 
           <div className="flex gap-[12px]">
             {!embedded && <Field label={isNew ? 'Starting amount' : 'Amount'} className="flex-1">
-              <input
-                value={amount}
-                onChange={e => setAmountSynced(e.target.value.replace(/[^\d.]/g, ''))}
-                placeholder="0"
-                className="w-full bg-transparent text-[var(--app-text)] text-[17px] font-semibold tabular-nums focus:outline-none placeholder:text-[var(--app-text-muted)]"
-              />
+              <QuantityField size="inline" value={amount} onChange={setAmountSynced} unit={unit} />
             </Field>}
-            <Field label="Unit" className={embedded ? 'flex-1' : 'w-[190px]'}>
-              <div className="flex gap-[5px] flex-wrap">
-                {unitChoices.map(u => (
-                  <button
-                    key={u}
-                    onClick={() => setUnit(u)}
-                    className="px-[10px] h-[30px] rounded-[7px] text-[14px] font-semibold border transition-colors"
-                    style={{
-                      background: unit === u ? ACCENT : 'transparent',
-                      borderColor: unit === u ? ACCENT : 'var(--app-border)',
-                      color: unit === u ? ON_ACCENT : 'var(--app-text-secondary)',
-                    }}
-                  >
-                    {u}
-                  </button>
-                ))}
-              </div>
+            {/* Weight, volume or count — chosen once, when the item is made
+                (Phase 2, D2). The five chips this replaced (pcs / g / kg / ml
+                / L) read as five units; there are three scales, and kg is a
+                way of typing grams. An existing item's family is fixed:
+                switching pieces to grams would relabel its whole ledger
+                without converting a single movement. */}
+            <Field label={isNew ? 'Measured by' : 'Measured in'} className={embedded ? 'flex-1' : 'w-[260px]'}>
+              {isNew ? (
+                <div className="flex gap-[5px] flex-wrap" data-unit-family>
+                  {FAMILIES.map(f => {
+                    const active = familyOf(unit) === f.family;
+                    return (
+                      <button
+                        key={f.family}
+                        type="button"
+                        onClick={() => setUnit(BASE_UNIT[f.family])}
+                        data-family={f.family}
+                        className="px-[12px] h-[34px] rounded-[7px] text-[14px] font-semibold border transition-colors"
+                        style={{
+                          background: active ? ACCENT : 'transparent',
+                          borderColor: active ? ACCENT : 'var(--app-border)',
+                          color: active ? ON_ACCENT : 'var(--app-text-secondary)',
+                        }}
+                      >
+                        {f.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <span className="text-[var(--app-text)] text-[16px] font-semibold">
+                  {FAMILIES.find(f => f.family === familyOf(unit))?.label} · {unit}
+                </span>
+              )}
             </Field>
           </div>
 
@@ -213,18 +230,16 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
             <Field
               label="Low stock threshold"
               className="flex-1"
-              hint={`In ${unit} — warns at ${formatQuantityLabel(toBase(parseFloat(threshold) || 0, unit), preview.unit)}`}
+              hint={`Warns at ${formatQuantityLabel(thresholdBase, unit)}`}
             >
-              <div className="flex items-baseline gap-[6px]">
-                <input
-                  data-threshold-input="true"
-                  value={threshold}
-                  onChange={e => setThreshold(e.target.value.replace(/[^\d.]/g, ''))}
-                  placeholder="0"
-                  className="w-full bg-transparent text-[var(--app-text)] text-[16px] font-semibold tabular-nums focus:outline-none"
-                />
-                <span className="text-[var(--app-text-muted)] text-[15px] shrink-0">{unit}</span>
-              </div>
+              <QuantityField
+                size="inline"
+                value={threshold}
+                onChange={setThreshold}
+                unit={unit}
+                hideConfirm
+                dataAttrs={{ 'data-threshold-input': 'true' }}
+              />
             </Field>
             {!embedded && <Field
               label="Cost of the lot"
@@ -274,8 +289,8 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
           */}
           <Field
             label="Packet"
-            hint={parseFloat(packetSize) > 0 && parseFloat(packetCost) > 0
-              ? `Rs ${(parseFloat(packetCost) / toBase(parseFloat(packetSize), unit)).toFixed(2)} per ${preview.unit} — deliveries can be added by the packet`
+            hint={packetBase > 0 && parseFloat(packetCost) > 0
+              ? `Rs ${(parseFloat(packetCost) / packetBase).toFixed(2)} per ${preview.unit} — deliveries can be added by the packet`
               : 'Optional. How much arrives in one box, crate or tray, and what one costs.'}
           >
             <div className="flex items-center gap-[8px] flex-wrap">
@@ -287,12 +302,14 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
                 aria-label="What a packet is called"
               />
               <span className="text-[var(--app-text-muted)] text-[14px]">=</span>
-              <input
+              <QuantityField
+                size="compact"
                 value={packetSize}
-                onChange={e => setPacketSize(e.target.value.replace(/[^\d.]/g, ''))}
-                placeholder="0"
-                data-packet-size
-                className="bg-[var(--app-surface)] rounded-[8px] px-[9px] h-[38px] w-[84px] text-[var(--app-text)] text-[16px] font-semibold tabular-nums text-right focus:outline-none"
+                onChange={setPacketSize}
+                unit={unit}
+                className="w-[110px] pt-[16px]"
+                ariaLabel="How much is in one packet"
+                dataAttrs={{ 'data-packet-size': true }}
               />
               <span className="text-[var(--app-text-muted)] text-[14px]">{unit}</span>
               <span className="text-[var(--app-text-muted)] text-[14px] ml-[6px]">costing Rs</span>
@@ -305,6 +322,45 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
               />
             </div>
           </Field>
+
+          {/*
+            A portion is a lens, not a unit (ADR-038): the item is still held
+            and costed in grams. It lets a recipe say *1 patty* and the shelf
+            say *about 32 patties*. A recipe row is stored in grams, so a new
+            size here changes no recipe — the hint says so, because the
+            opposite is what anyone would guess.
+          */}
+          {familyOf(unit) !== 'count' && (
+            <Field
+              label="Portion"
+              hint={portionBase > 0 && portionLabel.trim()
+                ? `Recipes can be typed as "1 ${portionLabel.trim().toLowerCase()}". Recipes keep their ${unit}: changing the size here does not change them.`
+                : HINT.portion}
+            >
+              <div className="flex items-center gap-[8px] flex-wrap" data-portion-fields>
+                <span className="text-[var(--app-text-muted)] text-[14px]">1</span>
+                <input
+                  value={portionLabel}
+                  onChange={e => setPortionLabel(e.target.value.replace(/[^a-zA-Z ]/g, ''))}
+                  placeholder="patty"
+                  className="bg-[var(--app-surface)] rounded-[8px] px-[9px] h-[38px] w-[104px] text-[var(--app-text)] text-[14px] focus:outline-none"
+                  aria-label="What a portion is called"
+                  data-portion-label
+                />
+                <span className="text-[var(--app-text-muted)] text-[14px]">=</span>
+                <QuantityField
+                  size="compact"
+                  value={portionSize}
+                  onChange={setPortionSize}
+                  unit={unit}
+                  className="w-[110px] pt-[16px]"
+                  ariaLabel="How much one portion is"
+                  dataAttrs={{ 'data-portion-size': true }}
+                />
+                <span className="text-[var(--app-text-muted)] text-[14px]">{unit}</span>
+              </div>
+            </Field>
+          )}
 
           {/* Icon picker */}
           <div className="rounded-[12px] border border-[var(--app-border)] bg-[var(--app-bg-darker)] p-[12px]">
@@ -379,7 +435,7 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
           </motion.div>
 
           <p className="text-[var(--app-text-muted)] text-[13px] leading-[15px]">
-            Amounts are stored in {preview.unit}. Entering kg or L converts automatically.
+            Amounts are stored in {preview.unit}. Type kg or L after a number and it converts.
           </p>
 
           <PrimaryButton onClick={save} disabled={!valid} className="mt-auto">
@@ -390,6 +446,12 @@ export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }
     </div>
   );
 }
+
+const FAMILIES: { family: UnitFamily; label: string }[] = [
+  { family: 'mass', label: 'Weight' },
+  { family: 'volume', label: 'Volume' },
+  { family: 'count', label: 'Count' },
+];
 
 /** Two decimals at most, and no trailing noise. */
 function trimCost(value: number): string {

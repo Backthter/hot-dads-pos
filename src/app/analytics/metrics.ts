@@ -1,5 +1,6 @@
 import {
-  consumptionRate, effectiveMovements, isLowStock, resolveDealComponent, unitCostFor,
+  consumptionRate, effectiveMovements, formatQuantityLabel, isLowStock, itemsWithoutRecipe, resolveDealComponent,
+  unitCostFor,
 } from '../lib/inventory';
 import {
   costsForEvent, ordersForSession, ordersForSessions, sessionTradingHours,
@@ -2144,7 +2145,7 @@ export function moneyLedger(input: {
       id: `mov:${m.id}`,
       at: m.timestamp,
       kind: 'purchase',
-      label: item ? `${item.name} — ${m.delta} ${item.unit}` : 'Stock received',
+      label: item ? `${item.name} — ${formatQuantityLabel(m.delta, item.unit)}` : 'Stock received',
       moneyIn: null,
       moneyOut: receiptValue(m, stockItems),
       charge: null,
@@ -3108,8 +3109,9 @@ export function dataQuality(
     });
   }
 
-  const unassigned = menuItems.filter(m =>
-    m.showInOrderMode && !m.dealItems?.length && !assignments.some(a => a.menuItemId === m.id));
+  // The shared definition (Phase 2), narrowed to what is on the till: an item
+  // hidden from Order Mode cannot be sold, so it cannot sell uncosted.
+  const unassigned = itemsWithoutRecipe(menuItems, assignments).filter(m => m.showInOrderMode);
   if (unassigned.length > 0) {
     issues.push({
       id: 'unassigned-items',

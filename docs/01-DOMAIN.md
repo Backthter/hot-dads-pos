@@ -362,6 +362,28 @@ Something on the shelf. Quantity is always held in the item's **base unit** —
 Larger units (`kg`, `L`) exist only for typing in and for display; `toBase` and
 `formatQuantity` in `src/app/lib/inventory.ts` do the conversion at the edges.
 
+**One quantity field (Phase 2).** Every amount is typed into one field,
+`QuantityField` (`src/app/inventory/QuantityField.tsx`), read by
+`parseQuantity`: `1.5kg`, `250 ml`, `2 L`, or a bare number in the item's own
+unit. A line under it says what will be stored (*= 1,500 g*). A unit from the
+wrong family (`2 kg` on a pcs item) is an error, never a conversion, and a
+negative is an error. The **family** — weight, volume or count — is chosen only
+when the item is made; after that, kg is a way of typing grams.
+
+**Portion (Phase 2, ADR-038).** `StockItem.portion` — `{ label, size }`, size in
+base units — names an amount of something bought by weight: beef mince in grams,
+portioned as 130 g **patties**. A lens for entry and display only: the shelf
+reads *4.2 kg — about 32 patties* (`formatWithPortion`, floored), and any
+quantity field takes `2 patties`. Stock, cost and the ledger never see it. A
+count item has no portion; a piece is its own.
+
+**No recipe (Phase 2).** `itemsWithoutRecipe` — a menu item that is not a deal
+and has nothing assigned. It sells without touching the shelf and cannot be
+costed. One list behind four surfaces: the Recipes badge, the `!` in Settings
+and on the Order Mode tile (both open Recipes on the item), and the Inventory
+home tile's *N menu items have no recipe*. Add-ons are on it when they have no
+recipe; deals never are.
+
 `costPerUnit` is the cost of one base unit, maintained two ways on purpose. It
 can be typed in by hand from the item editor, and it is recalculated as a moving
 average whenever stock is received with a delivery cost attached: what is
@@ -374,7 +396,7 @@ remembered. `costUpdatedAt` records when a receipt last set it.
 `src/app/inventory/ItemSheet.tsx`, with four segments: **Add** (a delivery,
 by amount or packet, with its cost), **Use up** (`waste`, or *Fix the number*
 — a `correction`), **Count** (a one-line `stocktake`), and **Edit** (name,
-icon, unit within its family, threshold, cost per unit, packet), with *Empty
+icon, threshold, cost per unit, packet, portion), with *Empty
 to zero* and *Delete item* in a separate danger area. Whole-shelf actions are
 the Shelf header's: *New item*, *Count everything*, *Reorder*, and *Empty
 everything…* under ⋯. The old Manage, Packets and Drain screens are gone; the
@@ -494,6 +516,10 @@ requirements, expanding deals through their components — so a deal containing
 two burgers requires twice everything a burger does. A deal can also carry
 assignments of its own, for the things that belong to the deal rather than to
 its contents: a bag, a napkin, a tray.
+
+A row's quantity is always stored in base units. Typed as *1 patty* against an
+item with a portion, it is saved as 130 g — so changing the patty to 145 g
+later changes no recipe. **A recipe keeps its grams** (ADR-038).
 
 ---
 

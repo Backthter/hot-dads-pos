@@ -73,10 +73,122 @@ export function formatQuantityLabel(quantity: number, baseUnit: string): string 
   return `${value} ${unit}`;
 }
 
+/**
+ * A base-unit amount written out in full, with a thousands separator: the live
+ * confirmation under a quantity field reads *= 1,500 g*, never *= 1.5 kg*. It
+ * is there to show what will be stored, and the store is grams.
+ */
+export function formatBase(base: number, unit: string): string {
+  const rounded = Math.round(base * 1000) / 1000;
+  return `${rounded.toLocaleString('en-US', { maximumFractionDigits: 3 })} ${baseUnitFor(unit)}`;
+}
+
+/** Spellings a person actually types, folded to the unit they mean. */
+const UNIT_ALIASES: Record<string, string> = {
+  pcs: 'pcs', pc: 'pcs', piece: 'pcs', pieces: 'pcs', x: 'pcs',
+  g: 'g', gm: 'g', gms: 'g', gram: 'g', grams: 'g', gr: 'g',
+  kg: 'kg', kgs: 'kg', kilo: 'kg', kilos: 'kg',
+  ml: 'ml', mls: 'ml',
+  l: 'L', lt: 'L', ltr: 'L', litre: 'L', litres: 'L', liter: 'L', liters: 'L',
+};
+
+/**
+ * The plural of a portion's label: *patty* → *patties*, *slice* → *slices*.
+ * Only English's two regular rules — a label is a word somebody typed for
+ * their own stall, and an irregular one still reads fine with an *s*.
+ */
+export function pluralLabel(label: string): string {
+  if (/[^aeiou]y$/i.test(label)) return `${label.slice(0, -1)}ies`;
+  if (/(s|x|ch|sh)$/i.test(label)) return `${label}es`;
+  return `${label}s`;
+}
+
+/** A named portion of a stock item — see `StockItem.portion`. */
+export interface Portion { label: string; size: number }
+
+/**
+ * Reads what was typed into a quantity field as an amount in the item's base
+ * unit (Phase 2, D1).
+ *
+ * `1.5kg` on a gram item is 1,500; `2 L` on a millilitre item is 2,000; a bare
+ * number is the item's own unit. The suffix can be any case and any spacing,
+ * because it is typed on a till in a hurry.
+ *
+ * A suffix from the wrong family is an **error**, not a conversion: `2 kg` on
+ * an item counted in pieces has no meaning, and reading it as 2,000 pieces —
+ * which is what multiplying by the factor would do — silently puts two
+ * thousand buns on the shelf. Negative is an error too; taking stock away is
+ * its own action with its own reason, never a minus sign in an amount.
+ *
+ * With a `portion`, its label is a unit as well (`2 patties` → 260 g for a
+ * 130 g patty), which is how Recipes takes quantities in portions.
+ */
+export function parseQuantity(
+  text: string,
+  unit: string,
+  portion?: Portion,
+): { base: number; unit: string } | { error: string } {
+  const trimmed = text.trim().replace(/,/g, '');
+  if (trimmed === '') return { error: 'Type an amount.' };
+  const match = /^(-?\d*\.?\d+|-?\d+\.)\s*([a-zA-Z]*)$/.exec(trimmed);
+  if (!match) return { error: `"${text.trim()}" isn't an amount.` };
+  const amount = parseFloat(match[1]);
+  if (!Number.isFinite(amount)) return { error: `"${text.trim()}" isn't an amount.` };
+  if (amount < 0) return { error: 'An amount cannot be negative.' };
+  const suffix = match[2].toLowerCase();
+  const own = baseUnitFor(unit);
+  if (suffix === '') return { base: amount, unit: own };
+  if (portion && portion.size > 0) {
+    const label = portion.label.trim().toLowerCase();
+    if (suffix === label || suffix === pluralLabel(label)) {
+      return { base: amount * portion.size, unit: portion.label };
+    }
+  }
+  const typed = UNIT_ALIASES[suffix];
+  if (!typed) return { error: `"${match[2]}" isn't a unit this knows.` };
+  if (familyOf(typed) !== familyOf(own)) {
+    return { error: `This item is counted in ${own}, not ${typed}.` };
+  }
+  return { base: toBase(amount, typed), unit: typed };
+}
+
+/**
+ * A base-unit amount as portions, for display beside the amount itself:
+ * *about 32 patties*. Rounded **down** — 4,200 g is 32.3 patties, and the
+ * thirty-third is not on the shelf. Null when there is no portion to show.
+ */
+export function formatWithPortion(quantity: number, unit: string, portion?: Portion): string | null {
+  if (!portion || !(portion.size > 0) || !portion.label.trim() || familyOf(unit) === 'count') return null;
+  const n = Math.floor(quantity / portion.size + 1e-9);
+  return `about ${n} ${n === 1 ? portion.label.trim() : pluralLabel(portion.label.trim())}`;
+}
+
 function trimNumber(n: number, maxDecimals = 1): string {
   if (!Number.isFinite(n)) return '0';
   const rounded = Math.round(n * 10 ** maxDecimals) / 10 ** maxDecimals;
   return String(rounded);
+}
+
+/* ------------------------------------------------------------ no recipe */
+
+/**
+ * Menu items with nothing on the shelf assigned to them (Phase 2, D5).
+ *
+ * Such an item takes nothing off the shelf when it sells and cannot be costed,
+ * which is how cost coverage ends up under 100% with no clue which item did
+ * it. Deals are never on this list: their requirements are their components'.
+ * Add-ons are: an extra cheese with no cheese assigned is the same problem.
+ *
+ * The one definition behind the Recipes badge, the `!` in Settings and Order
+ * Mode, and the count on the Inventory home tile — three places that must
+ * agree about which items they mean.
+ */
+export function itemsWithoutRecipe(
+  menuItems: MenuItem[],
+  assignments: MenuItemStockAssignment[],
+): MenuItem[] {
+  const hasRecipe = new Set(assignments.map(a => a.menuItemId));
+  return menuItems.filter(m => !(m.dealItems && m.dealItems.length > 0) && !hasRecipe.has(m.id));
 }
 
 /* ------------------------------------------------------- requirements tree */

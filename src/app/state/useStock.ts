@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { restoreAction, useHistory } from '../lib/history';
+import { useHistory } from '../lib/history';
 import { buildMovement, formatQuantityLabel, postMovements } from '../lib/inventory';
 import { stockUsageForCart } from '../lib/orders';
 import type { StateCore } from './core';
@@ -384,29 +384,6 @@ export function useStock(core: StateCore, deps: StockDeps) {
     await saveImmediate({ stockItems: next });
   }, [snapshot, saveImmediate, history, applyItemsWithCorrection, appendMovements]);
 
-  const setPacket = useCallback(async (
-    itemId: string, size: number | null, label?: string, cost?: number,
-  ) => {
-    const before = snapshot.current.stockItems;
-    const target = before.find(s => s.id === itemId);
-    const next = snapshot.current.stockItems.map(s => (
-      s.id === itemId
-        ? {
-            ...s,
-            packetSize: size ?? undefined,
-            packetLabel: size ? (label || s.packetLabel || 'Packet') : undefined,
-            packetCost: size ? cost : undefined,
-          }
-        : s
-    ));
-    setStockItems(next);
-    history.record(restoreAction(
-      size ? `Set the packet size for ${target?.name ?? 'an item'}` : `Removed packets from ${target?.name ?? 'an item'}`,
-      'stock', before, next, setStockItems,
-    ));
-    await saveImmediate({ stockItems: next });
-  }, [snapshot, saveImmediate, history]);
-
   /* ------------------------------------------------------------ the ledger */
 
   /**
@@ -663,7 +640,6 @@ export function useStock(core: StateCore, deps: StockDeps) {
       deleteStockItem,
       adjustStock,
       saveStockItem,
-      setPacket,
       undoMovement,
       stockTake,
       drainStock,

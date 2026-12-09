@@ -111,6 +111,7 @@ interface StockSeed {
   packetSize?: number;
   packetLabel?: string;
   packetCost?: number;
+  portion?: { label: string; size: number };
 }
 
 const STOCK: StockSeed[] = [
@@ -124,6 +125,10 @@ const STOCK: StockSeed[] = [
   // Deliberately uncosted: `inventoryValue` reports it as an unknown rather
   // than as worthless, and the Inventory table has to show that.
   { id: 's-napkin', name: 'Napkins', unit: 'pcs', cost: 0, threshold: 200 },
+  // Held in grams, portioned as 130 g patties (Phase 2, ADR-038), so the shelf
+  // has something to show as *4.2 kg — about 32 patties*. In no recipe, and
+  // bought once: it must not move any sales or recipe figure.
+  { id: 's-mince', name: 'Beef mince', unit: 'g', cost: 1.6, threshold: 2000, portion: { label: 'patty', size: 130 } },
 ];
 
 const RECIPES: MenuItemStockAssignment[] = [
@@ -483,6 +488,13 @@ export function buildDemoSnapshot(options: DemoOptions = {}): DataSnapshot {
     { at: today - 34 * DAY + 10 * HOUR, kind: 'delivery', stockItemId: 's-napkin', qty: 2000, note: 'Cash and carry — receipt lost' },
     { at: today - 12 * DAY + 10 * HOUR, kind: 'delivery', stockItemId: 's-napkin', qty: 1500 },
   );
+
+  // Beef mince for a smash-burger trial: 4,200 g at Rs 1.60 = Rs 6,720. The
+  // only movement it ever has, so the shelf reads 4.2 kg — about 32 patties.
+  shelfEvents.push({
+    at: today - 3 * DAY + 10 * HOUR, kind: 'delivery', stockItemId: 's-mince', qty: 4200, totalCost: 6720,
+    note: 'For a smash-burger trial',
+  });
 
   // A delivery that was entered and then undone. Both halves carry `reversed`,
   // so no economic figure counts it and no pairing logic is needed (ADR-017).
@@ -859,6 +871,7 @@ export function buildDemoSnapshot(options: DemoOptions = {}): DataSnapshot {
     ...(s.packetSize ? { packetSize: s.packetSize } : {}),
     ...(s.packetLabel ? { packetLabel: s.packetLabel } : {}),
     ...(s.packetCost ? { packetCost: s.packetCost } : {}),
+    ...(s.portion ? { portion: s.portion } : {}),
   }));
 
   return {

@@ -2,9 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Droplet, Trash2 } from 'lucide-react';
 import { Dialog, viewport } from '../ui';
 import { useBackHandler } from '../lib/navigation';
-import {
-  UNIT_CHOICES, familyOf, formatQuantityLabel, isLowStock, toBase,
-} from '../lib/inventory';
+import { formatQuantityLabel, formatWithPortion, isLowStock } from '../lib/inventory';
 import type { StockItem, StockMovement, StockMovementReason } from '../types';
 import type { StockTakeLine } from './StockTakeScreen';
 import { StockIcon } from './icons';
@@ -12,6 +10,7 @@ import { ACCENT, DANGER, GOOD, GhostButton, ON_ACCENT, PrimaryButton, QuantityDi
 import { QuickAddBody } from './QuickAddPanel';
 import { StockEditor } from './StockEditor';
 import { MovementRow } from './MovementRow';
+import { QuantityField, quantityFrom } from './QuantityField';
 
 /**
  * One item, one place (1G, D2).
@@ -74,6 +73,11 @@ export function ItemSheet(props: ItemSheetProps) {
       description={current && (
         <span className="inline-flex items-baseline gap-[10px]">
           <QuantityDisplay quantity={current.quantity} unit={current.unit} size={30} />
+          {current.portion && (
+            <span className="text-[var(--app-text-secondary)] text-[15px]" data-sheet-portion>
+              — {formatWithPortion(current.quantity, current.unit, current.portion)}
+            </span>
+          )}
           {isLowStock(current) && (
             <span className="text-[12px] font-semibold uppercase tracking-[0.5px]" style={{ color: DANGER }}>
               Low
@@ -209,34 +213,28 @@ export function UseUpPanel({
   onTakeOff: (amount: number, reason: 'waste' | 'correction') => void;
 }) {
   const [amount, setAmount] = useState('');
-  const [unit, setUnit] = useState(item.unit);
   const [reason, setReason] = useState<'waste' | 'correction'>('waste');
-  const units = useMemo(() => UNIT_CHOICES.filter(u => familyOf(u) === familyOf(item.unit)), [item.unit]);
-  const value = toBase(parseFloat(amount) || 0, unit);
+  const value = quantityFrom(amount, item.unit, item.portion) ?? 0;
   const after = item.quantity - value;
+  const refusal = takeOffRefusal(value, item.quantity, item.unit);
 
   const commit = () => {
-    if (value <= 0) return;
+    if (value <= 0 || refusal) return;
     onTakeOff(value, reason);
     setAmount('');
   };
 
   return (
     <div className="rounded-[16px] border border-[var(--app-border)] bg-[var(--app-bg-darker)] p-[18px] flex flex-col gap-[14px]" data-use-up>
-      <div className="flex items-center gap-[10px]">
-        <input
-          autoFocus
-          type="text"
-          inputMode="decimal"
-          value={amount}
-          onChange={e => setAmount(e.target.value.replace(/[^\d.]/g, ''))}
-          onKeyDown={e => { if (e.key === 'Enter') commit(); }}
-          placeholder="0"
-          data-use-up-input
-          className="flex-1 min-w-0 bg-transparent text-[var(--app-text)] text-[40px] font-bold tabular-nums focus:outline-none placeholder:text-[var(--app-text-muted)]"
-        />
-        <ChipRow options={units.map(u => ({ id: u, label: u }))} value={unit} onChange={setUnit} />
-      </div>
+      <QuantityField
+        autoFocus
+        value={amount}
+        onChange={setAmount}
+        unit={item.unit}
+        portion={item.portion}
+        onEnter={commit}
+        dataAttrs={{ 'data-use-up-input': true }}
+      />
 
       <ChipRow
         options={[
@@ -250,6 +248,11 @@ export function UseUpPanel({
       <p className="text-[var(--app-text-muted)] text-[12px] -mt-[6px]">
         {reason === 'waste' ? 'Thrown away. Counted as a loss.' : 'The app had it wrong — a miscount or a typo.'}
       </p>
+      {refusal && (
+        <p className="text-[13px] font-semibold -mt-[6px]" style={{ color: DANGER }} data-use-up-refusal>
+          {refusal}
+        </p>
+      )}
 
       <div className="flex items-center gap-[10px] pt-[14px] border-t border-[var(--app-border)]">
         <span className="text-[var(--app-text-muted)] text-[12px]">{formatQuantityLabel(item.quantity, item.unit)}</span>
@@ -257,12 +260,28 @@ export function UseUpPanel({
         <span className="text-[13px] font-semibold" style={{ color: value > 0 ? DANGER : 'var(--app-text-muted)' }}>
           {formatQuantityLabel(after, item.unit)}
         </span>
-        <PrimaryButton onClick={commit} disabled={value <= 0} tone={DANGER} className="ml-auto !px-[28px]">
+        <PrimaryButton onClick={commit} disabled={value <= 0 || Boolean(refusal)} tone={DANGER} className="ml-auto !px-[28px]">
           Take off
         </PrimaryButton>
       </div>
     </div>
   );
+}
+
+/**
+ * Why Use up will not take this much, or null when it will.
+ *
+ * More than the app thinks is on the shelf cannot be thrown away: writing off
+ * 12 buns when it thinks there are 10 left the shelf at −2, which reads later
+ * as a miscount rather than as the typo it was. If there really are 12, the
+ * app's number is wrong, and that is a count — so the refusal says so.
+ * (`OPEN.md`, *Use up … can take an item below zero*, closed in Phase 2.)
+ */
+export function takeOffRefusal(amount: number, onHand: number, unit: string): string | null {
+  if (amount <= onHand + 1e-9) return null;
+  return onHand <= 0
+    ? 'The app thinks there are none left. If there are, Count them first.'
+    : `Only ${formatQuantityLabel(onHand, unit)} on the shelf. If there are really more, Count it first.`;
 }
 
 /* ------------------------------------------------------------------- count */
@@ -280,8 +299,10 @@ function CountPanel({ item, onSave }: { item: StockItem; onSave: (counted: numbe
   // moment ago in the Add segment is what the count starts from.
   const [typed, setTyped] = useState<string | null>(null);
   const text = typed ?? String(item.quantity);
-  const counted = parseFloat(text);
-  const valid = Number.isFinite(counted) && counted >= 0;
+  // "4.2kg" counts as 4,200 g: whatever the shelf is weighed in, typed as read.
+  const parsedCount = quantityFrom(text, item.unit, item.portion);
+  const valid = parsedCount !== null;
+  const counted = parsedCount ?? 0;
   const variance = valid ? counted - item.quantity : 0;
   const material = Math.abs(variance) > 0.0001;
 
@@ -294,20 +315,16 @@ function CountPanel({ item, onSave }: { item: StockItem; onSave: (counted: numbe
   return (
     <div className="rounded-[16px] border border-[var(--app-border)] bg-[var(--app-bg-darker)] p-[18px] flex flex-col gap-[14px]" data-count>
       <span className="text-[var(--app-text-secondary)] text-[14px]">How many are actually there?</span>
-      <div className="flex items-baseline gap-[8px]">
-        <input
-          autoFocus
-          type="text"
-          inputMode="decimal"
-          value={text}
-          onFocus={e => e.target.select()}
-          onChange={e => setTyped(e.target.value.replace(/[^\d.]/g, ''))}
-          onKeyDown={e => { if (e.key === 'Enter') save(); }}
-          data-count-input
-          className="flex-1 min-w-0 bg-transparent text-[var(--app-text)] text-[40px] font-bold tabular-nums focus:outline-none"
-        />
-        <span className="text-[var(--app-text-muted)] text-[18px]">{item.unit}</span>
-      </div>
+      <QuantityField
+        autoFocus
+        value={text}
+        onFocus={e => e.target.select()}
+        onChange={setTyped}
+        unit={item.unit}
+        portion={item.portion}
+        onEnter={save}
+        dataAttrs={{ 'data-count-input': true }}
+      />
       <p
         className="text-[13px] font-semibold"
         style={{ color: !material ? 'var(--app-text-muted)' : variance < 0 ? DANGER : GOOD }}

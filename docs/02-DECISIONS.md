@@ -1828,3 +1828,40 @@ counts — and only trims the tail after the last one.
 **Rejected:** *Ending the session automatically* — changes stored data, and a
 quiet market hour would close the till's session under the cashier. *A per-stall
 setting for the buffer* — take less; 30 minutes until it proves wrong.
+
+---
+
+## ADR-038 — A portion is a lens, not a unit
+
+**Status:** accepted · 2026-12 · Phase 2 · Takes `V1-PERSONAL.md` 2.4, with one
+change
+
+**Context:** Beef mince is bought and held in grams and counted in the kitchen
+in patties. The choices were a second stock item (*patties*, made from mince,
+with a conversion movement between them), a new unit (`patty`) in the item's
+family, or a name for an amount of the existing unit.
+
+**Decision:** `StockItem.portion?: { label: string; size: number }`, size in base
+units per portion, stored as `stock_items.portion TEXT` (JSON, nullable, no
+default; `parsePortion` reads NULL, a zero size or an empty label as *no
+portion*). It is a **lens**: the shelf tile and the item sheet read *4.2 kg —
+about 32 patties* (`formatWithPortion`, rounded down, because the thirty-third
+is not there), and every quantity field parses the label as a unit (`2 patties`
+→ 260 g). Stock is held, costed and recorded in grams; nothing in the ledger,
+`resolveCosts`, `unitCostFor` or any metric reads it. Weight and volume items
+only: a piece is its own portion. Ships ungated (the prompt's A8: there is no
+`edition.ts` seam).
+
+**A recipe keeps its grams.** `V1-PERSONAL.md` 2.4 said *"change the patty size
+from 130 g to 145 g and every recipe follows"*. The prompt reversed that (D4) and
+this follows the prompt: a recipe row typed as *1 patty* is stored as 130 g, as
+every recipe row is stored in base units. Following would have meant storing a
+recipe row in portions — a second unit in `stock_assignments`, read by
+`requirementsFor`, `unitCostFor` and every stock deduction — and a recipe
+changing because a stock item's display was edited. The Edit field says
+*Recipes keep their grams*, because the opposite is what anyone would guess.
+
+**Rejected:** *A second stock item* — two shelves for one thing, and a
+conversion movement nobody would remember to record. *A new unit in the family*
+— `toBase` would have a per-item factor, and every reader of `unit` would have
+to learn that one unit means different amounts on different items.

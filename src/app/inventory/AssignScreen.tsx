@@ -4,8 +4,11 @@ import { Check, ChevronRight, Minus, Plus, Search, Settings2, X } from 'lucide-r
 import { StockIcon } from './icons';
 import { ACCENT, DANGER, GhostButton, PrimaryButton, ScreenHeader } from './InventoryUI';
 import { StockPicker } from './StockPicker';
-import { Select, TextInput, WARNING, alpha, useSection } from '../ui';
-import { estimateProduct, formatQuantityLabel, toBase, UNIT_CHOICES, familyOf } from '../lib/inventory';
+import { WARNING, alpha, useSection } from '../ui';
+import {
+  baseUnitFor, estimateProduct, familyOf, formatQuantityLabel, itemsWithoutRecipe, pluralLabel,
+} from '../lib/inventory';
+import { QuantityField, quantityFrom } from './QuantityField';
 import type { MenuItem, MenuItemStockAssignment, StockItem } from '../types';
 
 /**
@@ -20,12 +23,13 @@ export function recipeOrder(
   menuItems: MenuItem[],
   assignments: MenuItemStockAssignment[],
 ): MenuItem[] {
-  const hasRecipe = new Set(assignments.map(a => a.menuItemId));
+  // The same list the `!` badges and the home tile count (Phase 2, D5).
+  const none = new Set(itemsWithoutRecipe(menuItems, assignments).map(m => m.id));
   return menuItems
     .filter(mi => !(mi.dealItems && mi.dealItems.length > 0))
     .sort((a, b) => {
-      const ra = hasRecipe.has(a.id) ? 1 : 0;
-      const rb = hasRecipe.has(b.id) ? 1 : 0;
+      const ra = none.has(a.id) ? 0 : 1;
+      const rb = none.has(b.id) ? 0 : 1;
       return ra - rb || a.name.localeCompare(b.name);
     });
 }
@@ -216,7 +220,12 @@ function AssignTile({
   );
 }
 
-interface Row { stockItemId: string; quantity: string; unit: string }
+/**
+ * One ingredient being edited. `quantity` is the text in its field — `130`,
+ * `0.13kg` — read against the stock item's unit when it is saved; a recipe
+ * row is always stored in base units (Phase 2, D1).
+ */
+interface Row { stockItemId: string; quantity: string }
 
 function AssignDetail({
   menuItem, menuItems, stockItems, assignments, onBack, onSave,
@@ -232,14 +241,24 @@ function AssignDetail({
     assignments
       .filter(a => a.menuItemId === menuItem.id)
       .map(a => {
-        const stock = stockItems.find(s => s.id === a.stockItemId);
-        return { stockItemId: a.stockItemId, quantity: String(a.quantityPerItem), unit: stock?.unit ?? 'pcs' };
+        return { stockItemId: a.stockItemId, quantity: String(a.quantityPerItem) };
       }),
   );
 
+  const unitOf = (stockItemId: string) => stockItems.find(s => s.id === stockItemId)?.unit ?? 'pcs';
+  const portionOf = (stockItemId: string) => stockItems.find(s => s.id === stockItemId)?.portion;
+  /**
+   * Each row in base units, as it is stored. A row typed as "1 patty" is saved
+   * as 130 g, not as one patty (Phase 2, D4): change the patty to 145 g later
+   * and this recipe still uses 130 g, which is what was decided when it was
+   * written. The portion is how it was typed, not what it is.
+   */
   const resolved = rows
-    .filter(r => r.stockItemId && parseFloat(r.quantity) > 0)
-    .map(r => ({ stockItemId: r.stockItemId, quantityPerItem: toBase(parseFloat(r.quantity), r.unit) }));
+    .map(r => ({
+      stockItemId: r.stockItemId,
+      quantityPerItem: quantityFrom(r.quantity, unitOf(r.stockItemId), portionOf(r.stockItemId)) ?? 0,
+    }))
+    .filter(r => r.stockItemId && r.quantityPerItem > 0);
 
   // Live estimate from the rows being edited, not from what is saved.
   const previewAssignments = [
@@ -263,25 +282,29 @@ function AssignDetail({
   const focusRow = useRef<number | null>(null);
 
   const pick = (stockItemId: string) => {
-    const stock = stockItems.find(s => s.id === stockItemId);
-    const unit = stock?.unit ?? 'pcs';
+    const unit = unitOf(stockItemId);
     if (picking?.index !== null && picking?.index !== undefined) {
       const at = picking.index;
-      setRows(rs => rs.map((r, i) => (i === at ? { ...r, stockItemId, unit } : r)));
+      setRows(rs => rs.map((r, i) => (i === at ? { ...r, stockItemId } : r)));
       return;
     }
     // A count starts at one; a weight has no sensible default, so it starts
     // empty with the field focused.
     const counted = familyOf(unit) === 'count';
     focusRow.current = counted ? null : rows.length;
-    setRows(rs => [...rs, { stockItemId, quantity: counted ? '1' : '', unit }]);
+    setRows(rs => [...rs, { stockItemId, quantity: counted ? '1' : '' }]);
   };
 
-  /** − and + move by one piece, or by 10 g / 10 ml. */
+  /**
+   * − and + move by one piece, or by 10 g / 10 ml. They step the amount the
+   * field means, not its text, so `0.13kg` steps to 140 and is written back in
+   * grams: one field, one scale.
+   */
   const step = (index: number, direction: 1 | -1) => setRows(rs => rs.map((r, i) => {
     if (i !== index) return r;
-    const by = familyOf(r.unit) === 'count' ? 1 : (r.unit === 'kg' || r.unit === 'L' ? 0.01 : 10);
-    const next = Math.max(0, (parseFloat(r.quantity) || 0) + direction * by);
+    const unit = unitOf(r.stockItemId);
+    const by = familyOf(unit) === 'count' ? 1 : 10;
+    const next = Math.max(0, (quantityFrom(r.quantity, unit, portionOf(r.stockItemId)) ?? 0) + direction * by);
     return { ...r, quantity: String(Math.round(next * 1000) / 1000) };
   }));
 
@@ -336,35 +359,30 @@ function AssignDetail({
 
                   <span className="flex items-center gap-[6px]">
                     <StepperButton label="Less" onPress={() => step(index, -1)} icon={<Minus size={17} />} />
-                    <div className="w-[96px]">
-                      <TextInput
-                        value={row.quantity}
-                        autoFocus={focusRow.current === index}
-                        onChange={e => setRows(rs => rs.map((r, i) =>
-                          i === index ? { ...r, quantity: e.target.value.replace(/[^\d.]/g, '') } : r))}
-                        placeholder="0"
-                        inputMode="decimal"
-                        className="text-[17px] font-semibold tabular-nums text-right"
-                      />
-                    </div>
+                    <QuantityField
+                      size="compact"
+                      value={row.quantity}
+                      autoFocus={focusRow.current === index}
+                      onChange={text => setRows(rs => rs.map((r, i) =>
+                        i === index ? { ...r, quantity: text } : r))}
+                      unit={stock?.unit ?? 'pcs'}
+                      portion={stock?.portion}
+                      className="w-[120px] pt-[16px]"
+                      ariaLabel={`How much ${stock?.name ?? 'of this'} one uses`}
+                    />
                     <StepperButton label="More" onPress={() => step(index, 1)} icon={<Plus size={17} />} />
                   </span>
 
-                  {/* A unit choice only where there is one to make: g or kg,
-                      ml or L. A piece is a piece. */}
-                  {stock && familyOf(stock.unit) !== 'count' ? (
-                    <div className="w-[88px]">
-                      <Select
-                        value={row.unit}
-                        onChange={value => setRows(rs => rs.map((r, i) => i === index ? { ...r, unit: value } : r))}
-                        options={UNIT_CHOICES
-                          .filter(u => familyOf(u) === familyOf(stock.unit))
-                          .map(u => ({ value: u, label: u }))}
-                      />
-                    </div>
-                  ) : (
-                    <span className="w-[88px] text-[var(--app-text-secondary)] text-[15px] font-semibold">pcs</span>
-                  )}
+                  {/* The unit is the item's own; kg or L is a way of typing
+                      it ("0.13kg"), not a separate choice (Phase 2, D2). */}
+                  <span className="w-[72px] text-[var(--app-text-secondary)] text-[15px] font-semibold leading-[17px]">
+                    {baseUnitFor(stock?.unit ?? 'pcs')}
+                    {stock?.portion && (
+                      <span className="block text-[11px] font-normal text-[var(--app-text-muted)]" data-assign-portion>
+                        or {pluralLabel(stock.portion.label)}
+                      </span>
+                    )}
+                  </span>
 
                   <motion.button
                     whileTap={{ scale: 0.9 }}

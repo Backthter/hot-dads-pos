@@ -195,6 +195,11 @@ async function main() {
     ['order_items.add_on_to', addOnLines(back.orders), addOnLines(data.orders)],
     ['parked_session_cart_items.add_on_to',
       back.parkedSessions.find(s => s.id === probe.id)?.cart.find(i => i.addOnTo)?.addOnTo, 'm-classic'],
+    // Phase 2's column (ADR-038): a portion comes back whole, and an item
+    // without one comes back without one — not as a portion of nothing.
+    ['stock_items.portion', JSON.stringify(back.stockItems.find(s => s.id === 's-mince')?.portion),
+      JSON.stringify({ label: 'patty', size: 130 })],
+    ['stock_items.portion absent', back.stockItems.find(s => s.id === 's-bun')?.portion, undefined],
   ].filter(([, got, want]) => got !== want);
   if (lost.length > 0) {
     throw new Error(`Round trip changed: ${lost.map(l => `${l[0]} ${String(l[1])} ≠ ${String(l[2])}`).join(', ')}`);
@@ -214,7 +219,7 @@ async function main() {
   if (mismatch.length > 0) {
     throw new Error(`Round trip lost rows: ${mismatch.map(m => `${m[0]} ${m[1]}/${m[2]}`).join(', ')}`);
   }
-  console.log('Round trip through loadAllData: every row came back, add-ons and patties included.');
+  console.log('Round trip through loadAllData: every row came back, add-ons, patties and portions included.');
 
   report(data);
 

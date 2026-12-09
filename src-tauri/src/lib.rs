@@ -277,6 +277,11 @@ fn run_migrations(db_path: &PathBuf) {
     add_column_if_missing(&conn, "order_items", "add_on_to", "TEXT");
     add_column_if_missing(&conn, "parked_session_cart_items", "add_on_to", "TEXT");
 
+    // Phase 2: a stock item's named portion (ADR-038). JSON, nullable, no
+    // default — NULL is "no portion". A lens for entry and display; nothing
+    // in the ledger or the costing reads it.
+    add_column_if_missing(&conn, "stock_items", "portion", "TEXT");
+
     // Indexes come after the columns above exist, or a fresh upgrade would fail.
     let _ = conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_orders_timestamp ON orders (timestamp);

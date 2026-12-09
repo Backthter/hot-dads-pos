@@ -1,11 +1,10 @@
 # Where this is
 
-**Now:** Phase 2 — Units and portions, in `plan/V1-REMAINING-PROMPT.md`. 1E is complete (`phases/PHASE-1E-FORECASTING.md`)
+**Now:** Phase 3 — The grill, in patties, in `plan/V1-REMAINING-PROMPT.md`. Phase 2 is complete (`phases/PHASE-2-UNITS-AND-PORTIONS.md`)
 **Default branch:** `master`
-**Checks:** 665 in `metrics.check.ts`, all passing — 1E added 49, the idle
-cutoff (ADR-037) 11. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
+**Checks:** 714 in `metrics.check.ts`, all passing — Phase 2 added 49. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
 writes a `package-lock.json` and flattens the layout.
-**Next ADR:** 038 — `02-DECISIONS.md` ends at ADR-037 (the idle cutoff, owner's direction, merged after 1E)
+**Next ADR:** 039 — `02-DECISIONS.md` ends at ADR-038 (a portion is a lens, Phase 2)
 
 This page is an index of plans, not a plan. One line per phase. If it takes ten
 minutes to read, it has stopped doing its job.
@@ -31,6 +30,8 @@ Updated by every phase, as part of that phase's work.
 | **1G-i** | 1G to its cut line: popovers stop closing when their own list scrolls; ingredients chosen from a pop-up grid of the shelf; Assign Stock is Recipes, with no-recipe items first and badged | 033 |
 | **1G-ii** | The rest of 1G: one item, one place — the item sheet (Add · Use up · Count · Edit) replaces Manage, Packets and Drain mode; the Shelf's header holds the whole-shelf actions; *Empty*, not *Drain* | 034 |
 | **1E** | Pace is a band from comparable sessions — same event, else weekday, else all, five or nothing — shown on Finance for a running session; prep is a quantile of demand (sales plus oversells), not mean sales, printed from the Shelf | 035–036 |
+| *(between)* | A session left running is read as ended 30 minutes after its last order, for statistics only (owner's direction) | 037 |
+| **2** | One quantity field everywhere — `1.5kg`, `2 L`, a bare number — with the family chosen once; portions as a lens (*4.2 kg — about 32 patties*), recipes keep their grams; the no-recipe `!` in Settings and Order Mode and a count on the home tile; Use up stops at the shelf | 038 |
 
 ## Next
 
@@ -38,7 +39,6 @@ Updated by every phase, as part of that phase's work.
 
 | | | |
 |---|---|---|
-| **2** | Inventory and units | continuous unit entry; portions (grams per patty); ~~Drain → Delete~~ — *done in 1G-ii as* Empty *(ADR-034)*; the unassigned badge — *Recipes done, Settings and Order Mode left* |
 | **3** | The grill, in patties | capacity counts portions, not tickets; partial loading |
 | **4** | Menu settings repair | deals inline; obvious add; deferred category reorder with a lifted drag |
 | **5** | Five menus to four | Orders absorbs All Orders; the navbar rebuild |

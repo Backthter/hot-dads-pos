@@ -202,6 +202,8 @@ export const stockItems = sqliteTable("stock_items", {
   packetCost: real("packet_cost"),
   iconId: text("icon_id"),
   costUpdatedAt: integer("cost_updated_at"),
+  /** JSON `{ label, size }`, NULL for none. A lens only (ADR-038). */
+  portion: text("portion"),
 });
 
 /** Append-only. Reversals are new rows pointing back, never deletions. */

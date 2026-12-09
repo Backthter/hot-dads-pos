@@ -15,7 +15,7 @@ import { NavigationProvider, useNavigation } from './lib/navigation';
 import { HistoryProvider, useHistory } from './lib/history';
 import { clearScreenState } from './lib/screenState';
 import { ensureSystemCategories } from './lib/menu';
-import { isLowStock } from './lib/inventory';
+import { isLowStock, itemsWithoutRecipe } from './lib/inventory';
 import {
   Button, ConfirmDialog, Dialog, SectionTheme, ToastProvider,
   DANGER, DURATION, EASE, useReducedMotion, useToast,
@@ -246,6 +246,7 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
           onNavigate={navigateTo}
           onLogout={onLogout}
           lowStockCount={lowStockItems.length}
+          noRecipeCount={itemsWithoutRecipe(menu.state.menuItems, menu.state.stockAssignments).length}
           liveSessionName={sessions.state.live?.name ?? null}
           openOrderCount={openOrderCount}
         />
@@ -314,6 +315,7 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
         onOtherBoard={handleOrdersNavigation}
         onOpenInventory={() => navigateTo('inventory')}
         onVoidOrder={voidNow}
+        onOpenRecipe={handleAssignStock}
       />
     );
   }

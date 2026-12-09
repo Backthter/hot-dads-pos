@@ -16,7 +16,8 @@ import {
   DURATION, EASE, GLIDE, SUCCESS, capitalizeFirst, useReducedMotion,
 } from '../ui';
 import { componentsTotal, isDealItem, isSystemCategory } from '../lib/menu';
-import { unitCostFor } from '../lib/inventory';
+import { itemsWithoutRecipe, unitCostFor } from '../lib/inventory';
+import { NoRecipeBadge } from '../components/NoRecipeBadge';
 import type { Category, MenuItem, MenuItemStockAssignment, StockItem } from '../types';
 
 /**
@@ -543,6 +544,7 @@ function MenuItemRow({
     onUpdate({ addOn: next.length > 0 ? { for: next } : {} });
   };
   const suggested = componentsTotal(item, menuItems);
+  const noRecipe = itemsWithoutRecipe([item], stockAssignments).length > 0;
 
   return (
     <motion.div
@@ -561,6 +563,9 @@ function MenuItemRow({
           className="flex-1 min-w-0 bg-transparent text-[var(--app-text)] text-[17px] font-bold px-[7px] py-[6px] rounded-[8px] focus:outline-none focus:bg-[var(--app-bg-darker)]"
           aria-label={`Rename ${item.name}`}
         />
+        {noRecipe && onAssignStock && (
+          <NoRecipeBadge itemId={item.id} itemName={item.name} onOpen={onAssignStock} />
+        )}
 
         <span className="flex items-center gap-[5px] shrink-0">
           <span className="text-[var(--app-text-muted)] text-[13px] font-semibold">Rs</span>
