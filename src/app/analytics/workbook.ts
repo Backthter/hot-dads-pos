@@ -2,13 +2,13 @@ import * as XLSX from 'xlsx';
 import {
   activeTradingHours, attachmentPairs, breakEven, categoryPerformance, costSummary, dataQuality,
   deadStock, eventPerformance, foodCost, inventoryTurnover, inventoryValue, itemPerformance,
-  orderMoney, sessionPerformance, shrinkageValue, stockoutStats, throughput, totalsFor,
+  orderMoney, salesMix, sessionPerformance, shrinkageValue, stockoutStats, throughput, totalsFor,
   tradingHours, voidStats, type DateRange,
 } from './metrics';
 import { eventGroups, sessionTradingHours } from '../lib/sessions';
 import { MOVEMENT_LABELS, consumptionRate, reorderList } from '../lib/inventory';
 import type {
-  CostEntry, InventorySnapshot, MenuItem, MenuItemStockAssignment, Order, OversellEvent,
+  Category, CostEntry, InventorySnapshot, MenuItem, MenuItemStockAssignment, Order, OversellEvent,
   StockItem, StockMovement, TradingEvent, TradingSession,
 } from '../types';
 
@@ -32,6 +32,12 @@ export interface WorkbookInput {
   range: DateRange;
   orders: Order[];
   menuItems: MenuItem[];
+  /**
+   * For the sales mix a targeted `per-unit` cost is spread over: a target names
+   * a category by id, and only the category list turns an item's category name
+   * into that id (`salesMix`).
+   */
+  menuCategories: Category[];
   stockItems: StockItem[];
   assignments: MenuItemStockAssignment[];
   movements: StockMovement[];
@@ -283,7 +289,13 @@ export function buildSummaryWorkbook(input: WorkbookInput): Uint8Array {
   const shrink = shrinkageValue(movements, stockItems, range);
   const tp = throughput(orders, range);
   const costs = costSummary(input.costs);
-  const be = breakEven(totals, costs);
+  // The mix the screen spreads a targeted per-unit cost over (ADR-022), built
+  // the way `AnalyticsView` builds it. Without it `resolveCosts` charges a
+  // targeted cost against every unit — the pessimistic fallback — and the
+  // workbook's break-even came out higher than the screen's for the same
+  // period: two figures with one name disagreeing, which is ADR-014's shape.
+  const mix = salesMix(items, menuItems, input.menuCategories);
+  const be = breakEven(totals, costs, 'range', mix);
   const voids = voidStats(inWindow);
   const food = foodCost(totals, movements, input.snapshots, stockItems, range, generatedAt);
   const turnover = inventoryTurnover(totals, input.snapshots, stockItems, range);

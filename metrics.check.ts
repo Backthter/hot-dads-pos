@@ -54,6 +54,8 @@ import { formatTicket } from './src/print/printTicket';
 import { pickerOrder } from './src/app/inventory/StockPicker';
 import { recipeOrder } from './src/app/inventory/AssignScreen';
 import { inventoryCaption, ordersCaption } from './src/app/components/HomeScreen';
+import * as XLSX from 'xlsx';
+import { buildSummaryWorkbook } from './src/app/analytics/workbook';
 import { takeOffRefusal } from './src/app/inventory/ItemSheet';
 import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
@@ -3128,6 +3130,54 @@ console.log('\nIdle cutoff');
   check('orders tile: no session, empty board', ordersCaption(null, 0), 'Take an order');
   // The wrong answer is a line about nothing: '… · 0 on the board'.
   check('  wrong answer (0 on the board) is not it', ordersCaption(null, 0).includes('0 on the board'), false);
+}
+
+/* --------------------------- Phase 6: the workbook's break-even (D5) */
+{
+  console.log('\nPhase 6 — the summary workbook breaks even where the screen does');
+  // One order: 2 Burger at Rs 500 (cost 200) and 2 Coke at Rs 100 (cost 40).
+  //   net revenue 1,000 + 200 = 1,200; COGS 400 + 80 = 480; 4 units.
+  // Costs: a Rs 600 pitch (per-session) and a Rs 50 box on burgers only
+  // (per-unit, targeted at the Burger).
+  //   average price 1,200 / 4 = 300; ingredients 300 × 480/1,200 = 120 a unit.
+  //   With the mix the box reaches 2 of 4 units: 50 × 2/4 = 25 a unit.
+  //     contribution 300 − 120 − 25 = 155; break-even 600 × 300/155 = 1,161.29.
+  //   Without it (the old workbook) the box rides every unit: 50.
+  //     contribution 300 − 120 − 50 = 130; break-even 600 × 300/130 = 1,384.62.
+  const wbMenu: MenuItem[] = [
+    { id: 'wb-burger', name: 'Burger', price: 500, showInOrderMode: true, category: 'Food' },
+    { id: 'wb-coke', name: 'Coke', price: 100, showInOrderMode: true, category: 'Drinks' },
+  ];
+  const wbCategories: Category[] = [
+    { id: 'cat-food', name: 'Food', order: 0 },
+    { id: 'cat-drinks', name: 'Drinks', order: 1 },
+  ];
+  const wbOrders = [order({
+    id: 'wb1',
+    items: [line('wb-burger', 'Burger', 2, 500, 200), line('wb-coke', 'Coke', 2, 100, 40)],
+    subtotal: 1200, total: 1200,
+  })];
+  const wbCosts = [
+    cost({ id: 'wb-pitch', amount: 600, basis: 'per-session' }),
+    cost({ id: 'wb-box', amount: 50, basis: 'per-unit', appliesTo: { kind: 'items', ids: ['wb-burger'] } }),
+  ];
+  const wbRange = resolveRange('all', undefined, T + HOUR);
+  const bytes = buildSummaryWorkbook({
+    range: wbRange, orders: wbOrders, menuItems: wbMenu, menuCategories: wbCategories,
+    stockItems: [], assignments: [], movements: [], snapshots: [], oversells: [],
+    sessions: [], events: [], costs: wbCosts, taxEnabled: false, generatedAt: T + HOUR,
+  });
+  const kpis = XLSX.utils.sheet_to_json<{ Metric: string; Value: unknown }>(
+    XLSX.read(bytes, { type: 'array' }).Sheets.KPIs);
+  const beCell = kpis.find(r => r.Metric === 'Break-even revenue')?.Value;
+  check('workbook break-even: by hand, 1,161.29', beCell, 1161.29);
+  const onScreen = breakEven(totalsFor(wbOrders), costSummary(wbCosts), 'range',
+    salesMix(itemPerformance(wbOrders, wbMenu, wbRange), wbMenu, wbCategories));
+  check("  equals the screen's breakEven with the mix", beCell, Math.round(onScreen.revenue! * 100) / 100);
+  // The regression: the workbook as it was, with no mix, said 1,384.62.
+  check('  wrong answer (1,384.62, the box on every unit) is not it', beCell === 1384.62, false);
+  check('  and that wrong answer is what no mix gives',
+    Math.round(breakEven(totalsFor(wbOrders), costSummary(wbCosts)).revenue! * 100) / 100, 1384.62);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);

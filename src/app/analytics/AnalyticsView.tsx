@@ -666,6 +666,7 @@ export function AnalyticsView(props: AnalyticsViewProps) {
           <ExportMenu
             orders={orders}
             menuItems={menuItems}
+            menuCategories={menuCategories}
             stockItems={stockItems}
             assignments={assignments}
             movements={movements}

@@ -9,7 +9,7 @@ import {
 import { buildDataWorkbook, buildSummaryWorkbook, exportFileName } from './workbook';
 import { resolveRange } from './metrics';
 import type {
-  CostEntry, InventorySnapshot, MenuItem, MenuItemStockAssignment, Order, OversellEvent,
+  Category, CostEntry, InventorySnapshot, MenuItem, MenuItemStockAssignment, Order, OversellEvent,
   StockItem, StockMovement, TradingEvent, TradingSession,
 } from '../types';
 
@@ -28,6 +28,7 @@ import type {
 export interface ExportMenuProps {
   orders: Order[];
   menuItems: MenuItem[];
+  menuCategories: Category[];
   stockItems: StockItem[];
   assignments: MenuItemStockAssignment[];
   movements: StockMovement[];
