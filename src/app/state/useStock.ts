@@ -522,7 +522,7 @@ export function useStock(core: StateCore, deps: StockDeps) {
    * the price of thirty buns, and silently zeroing them would report that as
    * costing nothing.
    */
-  const drainStock = useCallback(async (itemIds: string[], note = 'Drained') => {
+  const drainStock = useCallback(async (itemIds: string[], note = 'Emptied') => {
     const items = snapshot.current.stockItems.filter(
       s => itemIds.includes(s.id) && s.quantity > 0,
     );
@@ -538,8 +538,8 @@ export function useStock(core: StateCore, deps: StockDeps) {
 
     history.record({
       label: items.length === 1
-        ? `Drained ${items[0].name}`
-        : `Drained ${items.length} stock items`,
+        ? `Emptied ${items[0].name}`
+        : `Emptied ${items.length} stock items`,
       scope: 'stock',
       confirm: items.length === 1
         ? `This puts ${formatQuantityLabel(items[0].quantity, items[0].unit)} of ${items[0].name} back on the shelf, as though it had never been emptied.`
@@ -547,10 +547,10 @@ export function useStock(core: StateCore, deps: StockDeps) {
       undo: () => {
         reverseStockChanges(
           standing.map(m => ({ itemId: m.stockItemId, delta: m.delta, movementId: m.id })),
-          'Drain undone');
+          'Emptying undone');
         standing = [];
       },
-      // Draining again is a real write-off again, and still valued as a loss.
+      // Emptying again is a real write-off again, and still valued as a loss.
       redo: () => { standing = applyStockChanges(changes); },
     });
 

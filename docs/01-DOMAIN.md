@@ -369,6 +369,22 @@ already on the shelf at the old cost, plus what just arrived at the new one, ove
 the combined quantity. Receipts win, because they are measured rather than
 remembered. `costUpdatedAt` records when a receipt last set it.
 
+**Where an item is worked on (1G, ADR-034).** Inventory's first tab is the
+**Shelf** (it was *Add Stock*). Tapping an item opens its **item sheet**,
+`src/app/inventory/ItemSheet.tsx`, with four segments: **Add** (a delivery,
+by amount or packet, with its cost), **Use up** (`waste`, or *Fix the number*
+— a `correction`), **Count** (a one-line `stocktake`), and **Edit** (name,
+icon, unit within its family, threshold, cost per unit, packet), with *Empty
+to zero* and *Delete item* in a separate danger area. Whole-shelf actions are
+the Shelf header's: *New item*, *Count everything*, *Reorder*, and *Empty
+everything…* under ⋯. The old Manage, Packets and Drain screens are gone; the
+concepts are not.
+
+**Empty is not delete.** *Empty to zero* writes the shelf off as `drained`
+movements, valued as a loss, and the item stays at 0; *Delete item* removes
+the item and its recipe links. The stored reason is still `drained`; it reads
+**Emptied** everywhere it is shown.
+
 ---
 
 ## Packet
@@ -382,6 +398,9 @@ is `packetSize` base units, and `packetLabel` is what this shop calls it.
 the delivery cost without anyone typing it — the ordinary case. The per-lot cost
 field on the receipt form stays as a manual override for the delivery that came
 in at a different price.
+
+A packet is set in the item sheet's **Edit** segment, saved with the rest of
+the item (there is no Packets screen since 1G).
 
 ---
 
@@ -397,7 +416,8 @@ is append-only (invariant 1).
   readable directly off the last line at or before a moment, with nothing to
   accumulate and no drift from summing rounded deltas.
 - **`reason`** — `added`, `packet`, `sold`, `returned`, `waste`, `correction`,
-  `reversal`, `edit`, `drained` or `stocktake`. The distinction matters:
+  `reversal`, `edit`, `drained` (shown as **Emptied**) or `stocktake`. The
+  distinction matters:
   `consumptionRate` counts only `sold` and `waste`, or restocking would read as
   consumption, and a **purchase is a receipt** — `added` and `packet`, nothing
   else (ADR-014). `stockPurchasesValue` is the only place that decides this, and
@@ -446,9 +466,10 @@ every row, because a reversal genuinely moved the shelf and `resulting` records
 where it left it. Convention 6 and ADR-017: **effective for economics, every row
 for levels.**
 
-**Stock history** — the per-item list in the Inventory section, and History ·
-Stock in Analytics (1C-iv) — hides reversed pairs by default, with a **Show
-undone** toggle. The ledger stays append-only, but add / remove / add is one
+**Stock history.** History · Stock in Analytics (1C-iv) hides reversed pairs by
+default, with a **Show undone** toggle; the item sheet's *Recent* (1G) shows only
+an item's last five standing lines and links to the Inventory History tab, which
+lists every row, reversed ones included. The ledger stays append-only, but add / remove / add is one
 event that did not stand, not three deliveries. On History · Stock a line that is
 half of a pair offers its partner (*Show what this undid* / *Show what undid
 this*), found by adjacency on `referenceId`, and shows the two on their own.
@@ -492,7 +513,7 @@ computes the offer.
 `MenuItem.unitCostOverride` was a hand-typed ingredient cost used instead of the
 one the recipe implies. **It is gone from the menu** (ADR-015). Nothing writes
 it, the field beside the price has been replaced by a read-only *"Rs 84 to make
-· 61% margin"* that comes from the recipe and taps through to Assign Stock, and
+· 61% margin"* that comes from the recipe and taps through to Recipes, and
 the field itself survives on the type marked deprecated so that in-memory and
 legacy rows still parse — features are gated, parsers are not.
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  Boxes, ChevronRight, ClipboardCheck, ClipboardList, Droplet, History, Package, Plus, Printer,
+  ChevronRight, ClipboardCheck, ClipboardList, Droplet, History, MoreHorizontal, Package, Plus, Printer,
   Search, Settings2, X,
 } from 'lucide-react';
 import { StockIcon } from './icons';
@@ -10,14 +10,16 @@ import {
   StockTile,
 } from './InventoryUI';
 
-import { QuickAddPanel } from './QuickAddPanel';
-import { PacketsScreen } from './PacketsScreen';
 import { StockEditor } from './StockEditor';
 import { AssignScreen } from './AssignScreen';
+import { MovementRow } from './MovementRow';
+import { ItemSheet } from './ItemSheet';
 import { NavActions, NavSlot, NavTab, NavTabs } from '../components/Navigation';
 import { useBackHandler, useTabStep } from '../lib/navigation';
 import { useStickyState } from '../lib/screenState';
-import { Button, EmptyState, HINT, TextInput, Tooltip, alpha, useSection } from '../ui';
+import {
+  ConfirmDialog, EmptyState, HINT, Popover, PopoverItem, TextInput, Tooltip, alpha,
+} from '../ui';
 import { StockTakeScreen, type StockTakeLine } from './StockTakeScreen';
 import {
   MOVEMENT_LABELS, estimateAll, formatQuantityLabel, isLowStock, reorderList, scarcityColor,
@@ -29,17 +31,20 @@ import type {
 type Tab = 'add' | 'assign' | 'history';
 
 const TAB_LABEL: Record<Tab, string> = {
-  add: 'Add Stock',
+  add: 'Shelf',
   assign: 'Recipes',
   history: 'History',
 };
+/**
+ * What the Shelf tab is showing. Quick add, Packets, Manage and the editor
+ * were screens here until 1G; one item's business is now its item sheet, and
+ * the whole shelf's is the header (D3). What is left is the grid, the
+ * whole-shelf count, and a new item.
+ */
 type Screen =
   | { kind: 'grid' }
-  | { kind: 'quickAdd'; itemId: string }
-  | { kind: 'packets' }
-  | { kind: 'manage' }
   | { kind: 'stocktake' }
-  | { kind: 'editor'; itemId?: string };
+  | { kind: 'new' };
 
 export interface InventoryViewProps {
   stockItems: StockItem[];
@@ -49,7 +54,6 @@ export interface InventoryViewProps {
   onAdjustStock: (itemId: string, delta: number, reason: StockMovementReason, note?: string, totalCost?: number) => void;
   onSaveStockItem: (item: StockItem) => void;
   onDeleteStockItem: (id: string) => void;
-  onSetPacket: (itemId: string, size: number | null, label?: string, cost?: number) => void;
   onSaveAssignments: (menuItemId: string, rows: { stockItemId: string; quantityPerItem: number }[]) => void;
   onUndoMovement: (movementId: string) => void;
   onStockTake: (lines: StockTakeLine[], note: string) => void;
@@ -66,11 +70,10 @@ export interface InventoryViewProps {
 
 export function InventoryView({
   stockItems, menuItems, assignments, movements,
-  onAdjustStock, onSaveStockItem, onDeleteStockItem, onSetPacket, onSaveAssignments,
+  onAdjustStock, onSaveStockItem, onDeleteStockItem, onSaveAssignments,
   onUndoMovement, onStockTake, onPrintReorder, onDrainStock,
   assignTarget, onAssignTargetTaken,
 }: InventoryViewProps) {
-  const theme = useSection();
   const [tab, setTabRaw] = useStickyState<Tab>('inventory.tab', 'add');
   const [screen, setScreen] = useState<Screen>({ kind: 'grid' });
   /**
@@ -88,8 +91,13 @@ export function InventoryView({
   const [pulse, setPulse] = useState<{ id: string; delta: number; key: number } | null>(null);
   const [expandedEstimate, setExpandedEstimate] = useState<string | null>(null);
   const [showReorder, setShowReorder] = useState(false);
-  /** Manage stock doubles as the place stock is emptied, behind a mode. */
-  const [draining, setDraining] = useState(false);
+  /** The stock item whose sheet is open (1G, D2), by id so it reads live. */
+  const [sheetId, setSheetId] = useState<string | null>(null);
+  const sheetItem = sheetId ? stockItems.find(s => s.id === sheetId) ?? null : null;
+  /** The History tab's item filter, held here so the sheet can set it. */
+  const [historyFilter, setHistoryFilter] = useState<string>('all');
+  /** Asking before *Empty everything…* from the Shelf's ⋯ menu. */
+  const [confirmEmpty, setConfirmEmpty] = useState(false);
 
   const estimates = useMemo(
     () => estimateAll(menuItems, assignments, stockItems),
@@ -122,15 +130,9 @@ export function InventoryView({
     setScreen({ kind: 'grid' });
   }, [assignTarget, setTabRaw]);
 
-  // The quick-add panel and the reorder sheet are the two things here that do
-  // not have a ScreenHeader to register a back step for them.
-  useBackHandler(screen.kind === 'quickAdd', 'this stock item', () => setScreen({ kind: 'grid' }));
+  // The reorder sheet has no ScreenHeader to register a back step for it. The
+  // item sheet registers its own.
   useBackHandler(showReorder, 'the reorder list', () => setShowReorder(false));
-  useBackHandler(draining, 'draining', () => setDraining(false));
-
-  const activeItem = screen.kind === 'quickAdd'
-    ? stockItems.find(s => s.id === screen.itemId) ?? null
-    : null;
 
   const adjust = (
     itemId: string, delta: number, reason: StockMovementReason, note?: string, totalCost?: number,
@@ -146,7 +148,7 @@ export function InventoryView({
       <NavSlot>
         <NavTabs>
           {([
-            { id: 'add', label: 'Add Stock', icon: Package, hint: HINT.addStock },
+            { id: 'add', label: 'Shelf', icon: Package, hint: HINT.shelf },
             { id: 'assign', label: 'Recipes', icon: Settings2, hint: HINT.assignStock },
             { id: 'history', label: 'History', icon: History, hint: HINT.stockHistory },
           ] as const).map(t => (
@@ -215,14 +217,20 @@ export function InventoryView({
                 expandedEstimate={expandedEstimate}
                 reorderCount={reorder.length}
                 onHoverChange={setHoveredId}
-                onPick={id => { setTab('add'); setScreen({ kind: 'quickAdd', itemId: id }); }}
+                onPick={id => setSheetId(id)}
                 onOpenReorder={() => setShowReorder(true)}
                 onToggleEstimate={id => setExpandedEstimate(prev => (prev === id ? null : id))}
               />
             )}
           </div>
         ) : tab === 'history' ? (
-          <HistoryPanel movements={movements} stockItems={stockItems} onUndo={onUndoMovement} />
+          <HistoryPanel
+            movements={movements}
+            stockItems={stockItems}
+            onUndo={onUndoMovement}
+            filter={historyFilter}
+            onFilterChange={setHistoryFilter}
+          />
         ) : (
           <div className="flex gap-[16px] h-full min-h-0">
             {/* Left — grid and its sub-screens */}
@@ -244,10 +252,15 @@ export function InventoryView({
                       one. They now sit in the same header every other screen in
                       the section uses, with a rule separating the field that
                       filters this screen from the buttons that leave it.
+
+                      Since 1G the buttons are only whole-shelf actions. Anything
+                      about one item is in its sheet (D2), so Manage and Packets
+                      went, and the tab stopped being called Add Stock: it is the
+                      shelf, and adding is one of four things you do to it.
                     */}
                     <ScreenHeader
-                      title="Add stock"
-                      subtitle="Tap what came in."
+                      title="Shelf"
+                      subtitle="Tap anything to add, use up, count or edit it."
                       icon={<Package size={22} />}
                       actions={
                         <>
@@ -264,19 +277,38 @@ export function InventoryView({
                             className="w-px h-[30px] shrink-0"
                             style={{ background: 'var(--app-border)' }}
                           />
-                          <GhostButton onClick={() => setScreen({ kind: 'packets' })} title={HINT.packets}>
-                            <Boxes size={19} /> Packets
+                          <GhostButton onClick={() => setScreen({ kind: 'new' })} data-add-new-stock title={HINT.newStockItem}>
+                            <Plus size={19} /> New item
                           </GhostButton>
                           <GhostButton onClick={() => setScreen({ kind: 'stocktake' })} data-open-stocktake title={HINT.stockTake}>
-                            <ClipboardCheck size={19} /> Stock take
+                            <ClipboardCheck size={19} /> Count everything
                           </GhostButton>
-                          <GhostButton
-                            onClick={() => setScreen({ kind: 'manage' })}
-                            data-open-manage
-                            title={HINT.manageStock}
+                          {/* Always there (D8). A button that appears only when
+                              something is low is a button nobody learns. */}
+                          <GhostButton onClick={() => setShowReorder(true)} data-open-reorder-shelf title={HINT.reorderList}>
+                            <ClipboardList size={19} /> {reorder.length > 0 ? `Reorder (${reorder.length})` : 'Reorder'}
+                          </GhostButton>
+                          <Popover
+                            label="More shelf actions"
+                            align="right"
+                            width={300}
+                            trigger={({ open, toggle }) => (
+                              <GhostButton onClick={toggle} active={open} data-shelf-more aria-label="More shelf actions">
+                                <MoreHorizontal size={19} />
+                              </GhostButton>
+                            )}
                           >
-                            <Settings2 size={19} /> Manage stock
-                          </GhostButton>
+                            {close => (
+                              <PopoverItem
+                                icon={<Droplet size={16} />}
+                                title="Empty everything…"
+                                detail="After a market: take the whole shelf to zero, recorded as a loss."
+                                disabled={stockItems.every(s => s.quantity <= 0)}
+                                onClick={() => { close(); setConfirmEmpty(true); }}
+                                data-empty-all
+                              />
+                            )}
+                          </Popover>
                         </>
                       }
                     />
@@ -292,7 +324,7 @@ export function InventoryView({
                             item={item}
                             highlighted={hoveredId === item.id}
                             onHoverChange={h => setHoveredId(h ? item.id : null)}
-                            onPress={() => setScreen({ kind: 'quickAdd', itemId: item.id })}
+                            onPress={() => setSheetId(item.id)}
                             subtitle={item.packetSize
                               ? `1 ${item.packetLabel || 'packet'} = ${formatQuantityLabel(item.packetSize, item.unit)}`
                               : undefined}
@@ -306,159 +338,14 @@ export function InventoryView({
                             title={search ? `Nothing on the shelf matches "${search}"` : 'Nothing on the shelf yet'}
                             description={search
                               ? 'Try a shorter word, or clear the search to see everything.'
-                              : 'Add the things you buy in — buns, patties, cups — and the app can work out what you can still make, what a sale costs you, and when to reorder. New items are created in Manage stock.'}
+                              : 'Add the things you buy in — buns, patties, cups — and the app can work out what you can still make, what a sale costs you, and when to reorder.'}
                             action={!search && (
-                              <PrimaryButton onClick={() => setScreen({ kind: 'manage' })}>
-                                <Settings2 size={16} /> Open Manage stock
+                              <PrimaryButton onClick={() => setScreen({ kind: 'new' })}>
+                                <Plus size={16} /> New item
                               </PrimaryButton>
                             )}
                           />
                         </div>
-                      )}
-                    </div>
-                  </motion.div>
-                )}
-
-                {screen.kind === 'quickAdd' && activeItem && (
-                  <QuickAddPanel
-                    key={`quick-${activeItem.id}`}
-                    item={activeItem}
-                    others={stockItems.filter(s => s.id !== activeItem.id).slice(0, 6)}
-                    movements={movements}
-                    onAdd={(delta, reason, note, totalCost) => adjust(activeItem.id, delta, reason, note, totalCost)}
-                    onUndo={onUndoMovement}
-                    onSwap={id => setScreen({ kind: 'quickAdd', itemId: id })}
-                    onClose={() => setScreen({ kind: 'grid' })}
-                  />
-                )}
-
-                {screen.kind === 'packets' && (
-                  <motion.div key="packets" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: 'none' }}
-                    transition={{ duration: 0.12 }} className="h-full min-h-0">
-                    <PacketsScreen
-                      stockItems={stockItems}
-                      onSetPacket={onSetPacket}
-                      onBack={() => setScreen({ kind: 'grid' })}
-                    />
-                  </motion.div>
-                )}
-
-                {screen.kind === 'manage' && (
-                  <motion.div key="manage" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6, pointerEvents: 'none' }}
-                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                    /*
-                      Managing the list is a mode, so it is framed — but framed
-                      in the section's own colour. It used to be violet, which
-                      made the one screen in an orange section that looked like
-                      it belonged to another part of the program.
-                    */
-                    className="flex flex-col h-full min-h-0 rounded-[16px] border p-[16px] -m-[2px]"
-                    style={{
-                      borderColor: draining ? alpha(DANGER, 0.34) : alpha(theme.color, 0.28),
-                      background: draining ? alpha(DANGER, 0.05) : alpha(theme.color, 0.05),
-                      transition: 'background-color 160ms, border-color 160ms',
-                    }}
-                  >
-                    <ScreenHeader
-                      title="Manage stock"
-                      subtitle={draining
-                        ? 'Emptying: tap an item to take everything on the shelf off it.'
-                        : 'Add, rename, empty or remove the things you keep on the shelf.'}
-                      icon={draining ? <Droplet size={22} /> : <Settings2 size={22} />}
-                      onBack={() => setScreen({ kind: 'grid' })}
-                      tone={draining ? DANGER : undefined}
-                      actions={
-                        <>
-                          <GhostButton
-                            onClick={() => setDraining(d => !d)}
-                            active={draining}
-                            tone={DANGER}
-                            data-drain-mode
-                          >
-                            <Droplet size={16} /> {draining ? 'Done' : 'Drain'}
-                          </GhostButton>
-                          {!draining && (
-                            <PrimaryButton onClick={() => setScreen({ kind: 'editor' })} className="!h-[42px]">
-                              <Plus size={16} /> New item
-                            </PrimaryButton>
-                          )}
-                        </>
-                      }
-                    />
-
-                    <AnimatePresence initial={false}>
-                      {draining && (
-                        <motion.div
-                          initial={{ opacity: 0, height: 0 }}
-                          animate={{ opacity: 1, height: 'auto' }}
-                          exit={{ opacity: 0, height: 0 }}
-                          className="overflow-hidden shrink-0"
-                        >
-                          <div
-                            className="flex items-center gap-[12px] rounded-[12px] px-[14px] py-[11px] mb-[12px] flex-wrap"
-                            style={{ background: alpha(DANGER, 0.1), border: `1px solid ${alpha(DANGER, 0.34)}` }}
-                          >
-                            {/* The instruction moved up into the subtitle when
-                                the mode got its own heading; what is left here
-                                is the part that is not obvious — where the
-                                stock goes. */}
-                            <span className="text-[13px] leading-[18px] flex-1 min-w-[280px]" style={{ color: 'var(--app-text-secondary)' }}>
-                              What was on the shelf is recorded as drained, so it still counts as
-                              a loss rather than quietly disappearing.
-                            </span>
-                            <GhostButton
-                              onClick={() => { onDrainStock(stockItems.map(s => s.id), 'Drained everything'); setDraining(false); }}
-                              tone={DANGER}
-                              data-drain-all
-                            >
-                              <Droplet size={15} /> Drain everything
-                            </GhostButton>
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-
-                    <div className="grid gap-[10px] overflow-auto content-start flex-1"
-                      style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(196px, 1fr))' }}>
-                      <AnimatePresence initial={false}>
-                        {stockItems.map(item => (
-                          <StockTile
-                            key={item.id}
-                            item={item}
-                            tone={draining && item.quantity > 0 ? DANGER : undefined}
-                            subtitle={draining
-                              ? (item.quantity > 0 ? 'Tap to empty' : 'Already empty')
-                              : undefined}
-                            onPress={() => {
-                              if (draining) {
-                                if (item.quantity > 0) onDrainStock([item.id], `Drained ${item.name}`);
-                                return;
-                              }
-                              setScreen({ kind: 'editor', itemId: item.id });
-                            }}
-                          />
-                        ))}
-                      </AnimatePresence>
-                      {/* Hidden while emptying: the mode is about taking things
-                          off the shelf, and an inviting "Add new" in the middle
-                          of it is one mis-tap from the wrong screen. */}
-                      {!draining && (
-                      <motion.button
-                        layout
-                        whileTap={{ scale: 0.97 }}
-                        onClick={() => setScreen({ kind: 'editor' })}
-                        data-add-new-stock
-                        className="rounded-[16px] border border-dashed flex flex-col items-center justify-center gap-[8px]"
-                        style={{
-                          borderColor: alpha(theme.color, 0.42),
-                          background: alpha(theme.color, 0.06),
-                          minHeight: 146,
-                        }}
-                      >
-                        <Plus size={26} style={{ color: theme.color }} />
-                        <span className="text-[var(--app-text-secondary)] text-[15px] font-bold">Add new</span>
-                      </motion.button>
                       )}
                     </div>
                   </motion.div>
@@ -475,15 +362,12 @@ export function InventoryView({
                   </motion.div>
                 )}
 
-                {screen.kind === 'editor' && (
-                  <motion.div key="editor" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: 'none' }}
+                {screen.kind === 'new' && (
+                  <motion.div key="new" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: 'none' }}
                     transition={{ duration: 0.12 }} className="h-full min-h-0">
                     <StockEditor
-                      item={screen.itemId ? stockItems.find(s => s.id === screen.itemId) : undefined}
-                      onSave={item => { onSaveStockItem(item); setScreen({ kind: 'manage' }); }}
-                      onDelete={id => { onDeleteStockItem(id); setScreen({ kind: 'manage' }); }}
-                      onSubtract={(id, amount, reason) => adjust(id, -amount, reason)}
-                      onBack={() => setScreen({ kind: 'manage' })}
+                      onSave={item => { onSaveStockItem(item); setScreen({ kind: 'grid' }); }}
+                      onBack={() => setScreen({ kind: 'grid' })}
                     />
                   </motion.div>
                 )}
@@ -500,13 +384,38 @@ export function InventoryView({
               expandedEstimate={expandedEstimate}
               reorderCount={reorder.length}
               onHoverChange={setHoveredId}
-              onPick={id => setScreen({ kind: 'quickAdd', itemId: id })}
+              onPick={id => setSheetId(id)}
               onOpenReorder={() => setShowReorder(true)}
               onToggleEstimate={id => setExpandedEstimate(prev => (prev === id ? null : id))}
             />
           </div>
         )}
       </div>
+
+      {/* The words are the old Drain mode's: where the stock goes is the part
+          that is not obvious. Undo asks again, through drainStock's confirm. */}
+      <ConfirmDialog
+        open={confirmEmpty}
+        onCancel={() => setConfirmEmpty(false)}
+        onConfirm={() => { onDrainStock(stockItems.map(s => s.id), 'Emptied everything'); setConfirmEmpty(false); }}
+        title="Empty everything?"
+        description="Every item on the shelf goes to zero. What was there is recorded as emptied, so it still counts as a loss rather than quietly disappearing."
+        confirmLabel="Empty everything"
+        destructive
+      />
+
+      <ItemSheet
+        item={sheetItem}
+        movements={movements}
+        onAdjustStock={adjust}
+        onStockTake={onStockTake}
+        onSaveStockItem={onSaveStockItem}
+        onDrainStock={onDrainStock}
+        onDeleteStockItem={onDeleteStockItem}
+        onUndoMovement={onUndoMovement}
+        onAllHistory={id => { setSheetId(null); setHistoryFilter(id); setTab('history'); }}
+        onClose={() => setSheetId(null)}
+      />
 
       <AnimatePresence>
         {showReorder && (
@@ -814,10 +723,21 @@ function ProductEstimatePanel({
 
 /* ----------------------------------------------------------------- history */
 
+/**
+ * The History tab. Its item filter is held by `InventoryView`, so the item
+ * sheet's *All history* link can open it already filtered to that item.
+ */
 function HistoryPanel({
-  movements, stockItems, onUndo,
-}: { movements: StockMovement[]; stockItems: StockItem[]; onUndo: (id: string) => void }) {
-  const [filter, setFilter] = useState<string>('all');
+  movements, stockItems, onUndo, filter, onFilterChange,
+}: {
+  movements: StockMovement[];
+  stockItems: StockItem[];
+  onUndo: (id: string) => void;
+  /** A stock item id, or `'all'`. */
+  filter: string;
+  onFilterChange: (filter: string) => void;
+}) {
+  const setFilter = onFilterChange;
 
   const rows = useMemo(() => {
     const sorted = [...movements].sort((a, b) => b.timestamp - a.timestamp);
@@ -847,47 +767,14 @@ function HistoryPanel({
         {rows.length === 0 ? (
           <p className="text-[var(--app-text-muted)] text-[13px]">Nothing recorded yet.</p>
         ) : (
-          rows.map(m => {
-            const item = stockItems.find(s => s.id === m.stockItemId);
-            const undoable = m.reason === 'added' || m.reason === 'packet';
-            return (
-              <motion.div
-                key={m.id}
-                layout
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="flex items-center gap-[10px] rounded-[10px] border border-[var(--app-border)] bg-[var(--app-bg-darker)] px-[12px] h-[46px]"
-              >
-                <StockIcon id={item?.iconId} size={16} color="var(--app-text-muted)" />
-                <span className="text-[var(--app-text)] text-[13px] font-medium w-[140px] truncate">
-                  {item?.name ?? 'Removed item'}
-                </span>
-                <span
-                  className="text-[13px] font-bold tabular-nums w-[92px]"
-                  style={{ color: m.delta >= 0 ? GOOD : DANGER }}
-                >
-                  {m.delta >= 0 ? '+' : '−'}{formatQuantityLabel(Math.abs(m.delta), item?.unit ?? 'pcs')}
-                </span>
-                <span className="text-[var(--app-text-secondary)] text-[12px] truncate">
-                  {MOVEMENT_LABELS[m.reason]}{m.note ? ` · ${m.note}` : ''}
-                </span>
-                <span className="ml-auto text-[var(--app-text-muted)] text-[11px] shrink-0">
-                  {new Date(m.timestamp).toLocaleString([], {
-                    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-                  })}
-                </span>
-                {undoable && (
-                  <button
-                    onClick={() => onUndo(m.id)}
-                    className="text-[11px] font-semibold shrink-0"
-                    style={{ color: ACCENT }}
-                  >
-                    Undo
-                  </button>
-                )}
-              </motion.div>
-            );
-          })
+          rows.map(m => (
+            <MovementRow
+              key={m.id}
+              movement={m}
+              item={stockItems.find(s => s.id === m.stockItemId)}
+              onUndo={onUndo}
+            />
+          ))
         )}
       </div>
     </div>

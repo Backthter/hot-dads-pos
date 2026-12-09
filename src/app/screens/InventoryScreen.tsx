@@ -14,7 +14,7 @@ export interface InventoryScreenProps {
   stock: StockHandle;
   onPrintReorder: (lines: string[]) => void;
   onOtherBoard: () => void;
-  /** A menu item to open Assign Stock on, arrived at from the Settings menu row. */
+  /** A menu item to open Recipes on, arrived at from the Settings menu row. */
   assignTarget?: string | null;
   /** Called once the target has been acted on, so it is not honoured twice. */
   onAssignTargetTaken?: () => void;
@@ -34,7 +34,6 @@ export function InventoryScreen({
       onAdjustStock={stock.actions.adjustStock}
       onSaveStockItem={stock.actions.saveStockItem}
       onDeleteStockItem={stock.actions.deleteStockItem}
-      onSetPacket={stock.actions.setPacket}
       onSaveAssignments={menu.actions.saveAssignments}
       onUndoMovement={stock.actions.undoMovement}
       onStockTake={stock.actions.stockTake}

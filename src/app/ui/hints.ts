@@ -61,17 +61,16 @@ export const HINT = {
   ungroupSession: 'Take this session out of its event. It will still be reported on its own.',
 
   /* ------------------------------------------------------------ inventory */
-  addStock: 'Add what has arrived. Enter it by hand, or by the packet if you have set a packet size.',
+  shelf: 'Everything you keep, and how much is left. Tap an item to add a delivery, write off waste, count it or edit it.',
+  newStockItem: 'Something new to keep on the shelf — give it a name, a unit and how much you have.',
   assignStock: 'What one of each menu item uses from the shelf, so selling it takes the right amount off and its cost is known.',
-  stockHistory: 'Everything that has gone in or out, newest first.',
+  stockHistory: 'Everything that has gone in or out, newest first. An item’s sheet opens this filtered to that item.',
   undoMovement: 'Put this back the way it was. The correction is recorded rather than the original being erased, so the shelf and the history always agree.',
-  stockTake: 'Count what is actually on the shelf. The difference against what the app expected is the useful part — it is where waste and over-portioning show up.',
-  packets: 'How much comes in one box, crate or tray, so a delivery can be added by the packet instead of counted out.',
-  reorderList: 'Everything that has run low, ready to print or take to the wholesaler.',
+  stockTake: 'Count the whole shelf in one go. The difference against what the app expected is the useful part — it is where waste and over-portioning show up. To count one item, tap it and use Count.',
+  reorderList: 'Everything that has run low or is about to, rounded up to whole packets, ready to print or take to the wholesaler.',
   lowStockBadge: 'These have fallen to or below the level you set as low.',
-  manageStock: 'Add, rename or remove the things you keep on the shelf.',
   costPerUnit: 'What one unit costs you. Updated automatically whenever you record what a delivery cost, so your margins stay honest without anyone maintaining them.',
-  packetCost: 'What one whole packet costs. Receiving three packets then works out the delivery cost on its own.',
+  packetCost: 'What one whole packet costs. Receiving three packets then works out the delivery cost on its own. Set it in the item’s Edit, with the packet size.',
   lowStockThreshold: 'Warn me when this drops to here.',
 
   /* ------------------------------------------------------------ analytics */

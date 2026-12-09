@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, Minus, Search, Trash2 } from 'lucide-react';
+import { Check, Search, Trash2 } from 'lucide-react';
 import { StockIcon, searchIcons, suggestIconId } from './icons';
 import { ACCENT, DANGER, ON_ACCENT, GhostButton, PrimaryButton, ScreenHeader } from './InventoryUI';
 import { UNIT_CHOICES, familyOf, formatQuantityLabel, toBase } from '../lib/inventory';
-import type { StockItem, StockMovementReason } from '../types';
+import type { StockItem } from '../types';
 import { capitalizeFirst } from '../ui';
 
 interface StockEditorProps {
@@ -12,17 +12,26 @@ interface StockEditorProps {
   item?: StockItem;
   onSave: (item: StockItem) => void;
   onDelete?: (id: string) => void;
-  onSubtract?: (itemId: string, amount: number, reason: StockMovementReason, note?: string) => void;
-  onBack: () => void;
+  onBack?: () => void;
+  /**
+   * Inside the item sheet's Edit segment rather than a screen of its own.
+   *
+   * No header, no preview column, and **no amount field**: the sheet has Add,
+   * Use up and Count for that, each of which writes the movement it means. An
+   * amount typed here would be a fourth way to change the number, recorded as
+   * a bare `edit`, and the sheet stays open across a delivery — so a stale
+   * amount saved after one would quietly take the delivery back off. Embedded,
+   * the quantity is always the item's live one.
+   */
+  embedded?: boolean;
 }
 
-const SUBTRACT_REASONS: { id: StockMovementReason; label: string }[] = [
-  { id: 'waste', label: 'Waste' },
-  { id: 'correction', label: 'Correction' },
-  { id: 'stocktake', label: 'Stock take' },
-];
-
-export function StockEditor({ item, onSave, onDelete, onSubtract, onBack }: StockEditorProps) {
+/**
+ * A stock item's fields. Its subtract section moved out to the item sheet's
+ * Use up segment (`UseUpPanel`, 1G Task 4): taking stock away no longer lives
+ * three screens deep inside the editor.
+ */
+export function StockEditor({ item, onSave, onDelete, onBack, embedded = false }: StockEditorProps) {
   const isNew = !item;
   const [name, setName] = useState(item?.name ?? '');
   const [amount, setAmount] = useState(item ? String(item.quantity) : '');
@@ -53,9 +62,6 @@ export function StockEditor({ item, onSave, onDelete, onSubtract, onBack }: Stoc
   const [iconId, setIconId] = useState(item?.iconId ?? 'other');
   const [iconTouched, setIconTouched] = useState(Boolean(item?.iconId));
   const [iconQuery, setIconQuery] = useState('');
-  const [subtracting, setSubtracting] = useState(false);
-  const [subtractAmount, setSubtractAmount] = useState('');
-  const [subtractReason, setSubtractReason] = useState<StockMovementReason>('waste');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const icons = useMemo(() => searchIcons(iconQuery), [iconQuery]);
@@ -110,10 +116,23 @@ export function StockEditor({ item, onSave, onDelete, onSubtract, onBack }: Stoc
     }
   };
 
+  /**
+   * Embedded, the unit can only be restated within its family (g ↔ kg, ml ↔ L):
+   * it says what the threshold and packet are typed in. Switching an existing
+   * item from pieces to grams would relabel its whole ledger without
+   * converting a single movement.
+   */
+  const unitChoices = embedded && item
+    ? UNIT_CHOICES.filter(u => familyOf(u) === familyOf(item.unit))
+    : UNIT_CHOICES;
+
   const preview: StockItem = {
+    // Spread first so a field this form does not edit survives a save rather
+    // than being dropped by a literal that never heard of it.
+    ...(item ?? {}),
     id: item?.id ?? 'preview',
     name: name.trim() || 'New item',
-    quantity: toBase(quantity, unit),
+    quantity: embedded && item ? item.quantity : toBase(quantity, unit),
     unit: familyOf(unit) === 'count' ? 'pcs' : familyOf(unit) === 'mass' ? 'g' : 'ml',
     lowStockThreshold: toBase(parseFloat(threshold) || 0, unit),
     costPerUnit: parseFloat(cost) || 0,
@@ -129,18 +148,9 @@ export function StockEditor({ item, onSave, onDelete, onSubtract, onBack }: Stoc
     onSave({ ...preview, id: item?.id ?? `st-${Date.now().toString(36)}` });
   };
 
-  const applySubtract = () => {
-    const value = toBase(parseFloat(subtractAmount) || 0, unit);
-    if (!item || value <= 0 || !onSubtract) return;
-    onSubtract(item.id, value, subtractReason);
-    setSubtractAmount('');
-    setSubtracting(false);
-    setAmount(String(Math.max(0, item.quantity - value)));
-  };
-
   return (
-    <div className="flex flex-col h-full overflow-hidden">
-      <ScreenHeader
+    <div className={embedded ? 'flex flex-col' : 'flex flex-col h-full overflow-hidden'}>
+      {!embedded && <ScreenHeader
         title={isNew ? 'New stock item' : item!.name}
         subtitle={isNew ? 'Give it a name, a unit and a starting amount' : 'Edit this item'}
         onBack={onBack}
@@ -155,11 +165,11 @@ export function StockEditor({ item, onSave, onDelete, onSubtract, onBack }: Stoc
             </GhostButton>
           ) : undefined
         }
-      />
+      />}
 
       <div className="flex gap-[16px] flex-1 min-h-0">
         {/* Form */}
-        <div className="flex-1 min-w-0 overflow-auto pr-[4px] flex flex-col gap-[12px]">
+        <div className={`flex-1 min-w-0 flex flex-col gap-[12px] ${embedded ? '' : 'overflow-auto pr-[4px]'}`}>
           <Field label="Name">
             <input
               autoFocus={isNew}
@@ -171,17 +181,17 @@ export function StockEditor({ item, onSave, onDelete, onSubtract, onBack }: Stoc
           </Field>
 
           <div className="flex gap-[12px]">
-            <Field label={isNew ? 'Starting amount' : 'Amount'} className="flex-1">
+            {!embedded && <Field label={isNew ? 'Starting amount' : 'Amount'} className="flex-1">
               <input
                 value={amount}
                 onChange={e => setAmountSynced(e.target.value.replace(/[^\d.]/g, ''))}
                 placeholder="0"
                 className="w-full bg-transparent text-[var(--app-text)] text-[17px] font-semibold tabular-nums focus:outline-none placeholder:text-[var(--app-text-muted)]"
               />
-            </Field>
-            <Field label="Unit" className="w-[190px]">
+            </Field>}
+            <Field label="Unit" className={embedded ? 'flex-1' : 'w-[190px]'}>
               <div className="flex gap-[5px] flex-wrap">
-                {UNIT_CHOICES.map(u => (
+                {unitChoices.map(u => (
                   <button
                     key={u}
                     onClick={() => setUnit(u)}
@@ -198,62 +208,6 @@ export function StockEditor({ item, onSave, onDelete, onSubtract, onBack }: Stoc
               </div>
             </Field>
           </div>
-
-          {/* Subtract — a button rather than a mode, for wastage and miscounts */}
-          {!isNew && onSubtract && (
-            <div>
-              <GhostButton onClick={() => setSubtracting(s => !s)} active={subtracting} tone={DANGER}>
-                <Minus size={14} /> Subtract amount
-              </GhostButton>
-              <AnimatePresence>
-                {subtracting && (
-                  <motion.div
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: 'auto' }}
-                    exit={{ opacity: 0, height: 0 }}
-                    className="overflow-hidden"
-                  >
-                    <div className="flex items-center gap-[8px] mt-[10px] p-[12px] rounded-[10px] border"
-                      style={{ borderColor: `${DANGER}55`, background: `${DANGER}0f` }}>
-                      <input
-                        autoFocus
-                        data-subtract-input="true"
-                        value={subtractAmount}
-                        onChange={e => setSubtractAmount(e.target.value.replace(/[^\d.]/g, ''))}
-                        placeholder="0"
-                        className="bg-[var(--app-bg-darker)] rounded-[8px] px-[10px] h-[46px] w-[110px] text-[var(--app-text)] text-[15px] font-semibold tabular-nums focus:outline-none"
-                      />
-                      <span className="text-[var(--app-text-muted)] text-[15px]">{unit}</span>
-                      <div className="flex gap-[5px]">
-                        {SUBTRACT_REASONS.map(r => (
-                          <button
-                            key={r.id}
-                            onClick={() => setSubtractReason(r.id)}
-                            className="px-[10px] h-[30px] rounded-[7px] text-[14px] font-semibold border"
-                            style={{
-                              background: subtractReason === r.id ? DANGER : 'transparent',
-                              borderColor: subtractReason === r.id ? DANGER : 'var(--app-border)',
-                              color: subtractReason === r.id ? '#fff' : 'var(--app-text-secondary)',
-                            }}
-                          >
-                            {r.label}
-                          </button>
-                        ))}
-                      </div>
-                      <PrimaryButton
-                        onClick={applySubtract}
-                        tone={DANGER}
-                        disabled={!(parseFloat(subtractAmount) > 0)}
-                        className="ml-auto !h-[46px] !text-[15px]"
-                      >
-                        Subtract
-                      </PrimaryButton>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          )}
 
           <div className="flex gap-[12px]">
             <Field
@@ -272,7 +226,7 @@ export function StockEditor({ item, onSave, onDelete, onSubtract, onBack }: Stoc
                 <span className="text-[var(--app-text-muted)] text-[15px] shrink-0">{unit}</span>
               </div>
             </Field>
-            <Field
+            {!embedded && <Field
               label="Cost of the lot"
               className="flex-1"
               hint={baseQuantity > 0
@@ -289,7 +243,7 @@ export function StockEditor({ item, onSave, onDelete, onSubtract, onBack }: Stoc
                   className="w-full bg-transparent text-[var(--app-text)] text-[18px] font-semibold tabular-nums focus:outline-none"
                 />
               </div>
-            </Field>
+            </Field>}
           </div>
 
           <Field
@@ -391,10 +345,16 @@ export function StockEditor({ item, onSave, onDelete, onSubtract, onBack }: Stoc
               })}
             </div>
           </div>
+
+          {embedded && (
+            <PrimaryButton onClick={save} disabled={!valid} className="self-end">
+              <Check size={16} /> Save changes
+            </PrimaryButton>
+          )}
         </div>
 
         {/* Live preview */}
-        <div className="w-[236px] shrink-0 flex flex-col gap-[12px]">
+        {!embedded && <div className="w-[236px] shrink-0 flex flex-col gap-[12px]">
           <span className="text-[var(--app-text-muted)] text-[13px] uppercase tracking-[0.6px] font-semibold">
             Preview
           </span>
@@ -425,7 +385,7 @@ export function StockEditor({ item, onSave, onDelete, onSubtract, onBack }: Stoc
           <PrimaryButton onClick={save} disabled={!valid} className="mt-auto">
             <Check size={16} /> {isNew ? 'Create item' : 'Save changes'}
           </PrimaryButton>
-        </div>
+        </div>}
       </div>
     </div>
   );
