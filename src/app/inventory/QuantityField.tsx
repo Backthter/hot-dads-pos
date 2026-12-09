@@ -27,8 +27,11 @@ export interface QuantityFieldProps {
   onEnter?: () => void;
   autoFocus?: boolean;
   placeholder?: string;
-  /** `large` for the item sheet's one big number; `compact` for rows. */
-  size?: 'large' | 'compact';
+  /**
+   * `large` for the item sheet's one big number; `compact` for rows;
+   * `inline` for a field inside a labelled form box (the stock editor).
+   */
+  size?: 'large' | 'compact' | 'inline';
   /** Hide the *= 1,500 g* line when the caller shows the consequence itself. */
   hideConfirm?: boolean;
   className?: string;
@@ -79,15 +82,19 @@ export const QuantityField = forwardRef<HTMLInputElement, QuantityFieldProps>(fu
           {...dataAttrs}
           className={large
             ? 'flex-1 min-w-0 bg-transparent text-[var(--app-text)] text-[40px] font-bold tabular-nums focus:outline-none placeholder:text-[var(--app-text-muted)]'
+            : size === 'inline'
+            ? 'w-full min-w-0 bg-transparent text-[var(--app-text)] text-[17px] font-semibold tabular-nums focus:outline-none placeholder:text-[var(--app-text-muted)]'
             : 'w-full min-w-0 bg-[var(--app-surface)] border border-[var(--app-border)] rounded-[10px] px-[12px] h-[42px] text-[var(--app-text)] text-[16px] font-semibold tabular-nums text-right focus:outline-none focus:border-[var(--app-text-muted)]'}
           style={error ? { borderColor: DANGER } : undefined}
         />
-        {large && (
-          <span className="text-[var(--app-text-muted)] text-[18px] shrink-0">{baseUnitFor(unit)}</span>
+        {size !== 'compact' && (
+          <span className={`text-[var(--app-text-muted)] ${large ? 'text-[18px]' : 'text-[15px]'} shrink-0`}>
+            {baseUnitFor(unit)}
+          </span>
         )}
       </div>
       <span
-        className={`${large ? 'text-[13px]' : 'text-[11px] text-right'} min-h-[16px] truncate`}
+        className={`${large ? 'text-[13px]' : size === 'inline' ? 'text-[11px]' : 'text-[11px] text-right'} min-h-[16px] truncate`}
         style={{ color: error ? DANGER : 'var(--app-text-secondary)' }}
         data-quantity-confirm
       >
