@@ -1,4 +1,5 @@
 import type { Category, MenuItem } from '../types';
+import { resolveDealComponent } from './inventory';
 
 /**
  * The menu's structural rules, in one place.
@@ -75,13 +76,26 @@ export function isSystemCategory(category: Category): boolean {
   return category.system !== undefined;
 }
 
-/** What the components of a deal add up to at their own menu prices. */
-export function componentsTotal(item: MenuItem, menuItems: MenuItem[]): number {
-  if (!item.dealItems?.length) return 0;
-  return item.dealItems.reduce((sum, line) => {
-    const match = line.menuItemId
-      ? menuItems.find(m => m.id === line.menuItemId) ?? menuItems.find(m => m.name === line.name)
-      : menuItems.find(m => m.name === line.name);
-    return sum + (match ? match.price * line.quantity : 0);
-  }, 0);
+/**
+ * What a deal's contents cost bought one by one, at their own menu prices —
+ * *Sold separately: Rs 1,740* beside a Rs 1,200 deal (Phase 4, 4.3).
+ *
+ * A comparison, shown as text, and never written anywhere. It replaced a
+ * *Components total — use it* button that wrote this figure into the deal's
+ * price: the sum of the parts is the one number a deal is, by definition, not
+ * sold at.
+ *
+ * Null when the deal has no contents, or when any component no longer
+ * resolves to a menu item: a total that silently skipped one would read as the
+ * real comparison and be low (invariant 2's rule, for prices).
+ */
+export function soldSeparately(deal: MenuItem, menuItems: MenuItem[]): number | null {
+  if (!deal.dealItems?.length) return null;
+  let total = 0;
+  for (const line of deal.dealItems) {
+    const match = resolveDealComponent(line, menuItems);
+    if (!match) return null;
+    total += match.price * line.quantity;
+  }
+  return total;
 }

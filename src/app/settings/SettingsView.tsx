@@ -15,7 +15,7 @@ import {
   SegmentedControl, Select, SettingRow, TextInput, Toggle, Tooltip, alpha, useSection, useToast,
   DURATION, EASE, GLIDE, SUCCESS, capitalizeFirst, useReducedMotion,
 } from '../ui';
-import { componentsTotal, isDealItem, isSystemCategory } from '../lib/menu';
+import { isDealItem, isSystemCategory, soldSeparately } from '../lib/menu';
 import { itemsWithoutRecipe, unitCostFor } from '../lib/inventory';
 import { NoRecipeBadge } from '../components/NoRecipeBadge';
 import type { Category, MenuItem, MenuItemStockAssignment, StockItem } from '../types';
@@ -543,7 +543,7 @@ function MenuItemRow({
     const next = offeredOn.includes(id) ? offeredOn.filter(x => x !== id) : [...offeredOn, id];
     onUpdate({ addOn: next.length > 0 ? { for: next } : {} });
   };
-  const suggested = componentsTotal(item, menuItems);
+  const separately = isDeal ? soldSeparately(item, menuItems) : null;
   const noRecipe = itemsWithoutRecipe([item], stockAssignments).length > 0;
 
   return (
@@ -577,6 +577,13 @@ function MenuItemRow({
             aria-label={`Price of ${item.name}`}
           />
         </span>
+        {/* The comparison a deal is for, as text. It used to be a button that
+            wrote this sum into the price (Phase 4, 4.3). */}
+        {separately !== null && (
+          <span className="text-[var(--app-text-muted)] text-[12.5px] shrink-0 tabular-nums" data-sold-separately={item.id}>
+            Sold separately: Rs {Math.round(separately).toLocaleString('en-US')}
+          </span>
+        )}
 
         <Tooltip label={HINT.showInOrderMode}>
           <Toggle
@@ -695,16 +702,6 @@ function MenuItemRow({
                   What is in this deal
                 </span>
                 <span className="flex items-center gap-[6px]">
-                  {suggested > 0 && (
-                    <Button
-                      variant="quiet"
-                      size="sm"
-                      onClick={() => onUpdate({ price: suggested })}
-                      data-use-components-total
-                    >
-                      Components total Rs {suggested.toFixed(0)} — use it
-                    </Button>
-                  )}
                   <Button
                     variant="secondary"
                     size="sm"

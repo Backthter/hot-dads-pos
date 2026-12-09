@@ -49,7 +49,7 @@ import {
   stockUsageForCart, sumTallies, ticketTally,
   voidInLists, withLineAdded, withLineRemoved,
 } from './src/app/lib/orders';
-import { isDealItem } from './src/app/lib/menu';
+import { isDealItem, soldSeparately } from './src/app/lib/menu';
 import { formatTicket } from './src/print/printTicket';
 import { pickerOrder } from './src/app/inventory/StockPicker';
 import { recipeOrder } from './src/app/inventory/AssignScreen';
@@ -3084,6 +3084,22 @@ console.log('\nIdle cutoff');
   check('put: Fries onto a full grill', grillPut(fries, [meal, classic, partial], demoMenu, 8), { grillLoaded: undefined, put: 0 });
   // Everything fits → absent, never the full count written down.
   check('put: fits whole → absent, not 4', grillPut(twoDeluxe, [classic], demoMenu, 8), { grillLoaded: undefined, put: 4 });
+}
+
+/* ------------------------------------------ Phase 4: sold separately (4.3) */
+{
+  console.log('\nPhase 4 — soldSeparately, shown, never written');
+  const deal = demoMenu.find(m => m.id === 'm-meal')!;
+  // Meal Deal = 2 Beef Deluxe at Rs 750 + 2 Coke at Rs 120 = 1,500 + 240 = 1,740.
+  check('sold separately: Meal Deal → 1,740', soldSeparately(deal, demoMenu), 1740);
+  // The wrong answer is the old button's: the deal's price becoming 1,740.
+  check('  the deal is still Rs 1,200', deal.price, 1200);
+  check('sold separately: not a deal → null', soldSeparately(demoMenu.find(m => m.id === 'm-classic')!, demoMenu), null);
+  // A component that no longer resolves makes the figure unknown, not low:
+  // skipping it would say 1,500 for a deal whose Coke was deleted.
+  const broken = { ...deal, dealItems: [deal.dealItems![0], { name: 'Old Coke', quantity: 2 }] };
+  check('sold separately: an unresolved component → null', soldSeparately(broken, demoMenu), null);
+  check('  wrong answer (1,500, skipping it) is not it', soldSeparately(broken, demoMenu) === 1500, false);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
