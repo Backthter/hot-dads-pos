@@ -10,7 +10,7 @@ import {
   accumulate, businessRows, deadStock, financeRows, isReceipt, moneyLedger, perUnitChargeOf,
   foodCost, inventoryRows, inventoryTurnover, inventoryValue, itemMargins, itemPerformance, ledgerLevelsAt, queueBands,
   receiptValue, resolveCosts, resolveEntryAmount, resolveRange, salesMix, shrinkageValue,
-  stockPurchasesValue, stockoutStats, totalsFor, voidStats,
+  quantile, stockPurchasesValue, stockoutStats, totalsFor, voidStats,
 } from './src/app/analytics/metrics';
 import { buildMovement, effectiveMovements, postMovements } from './src/app/lib/inventory';
 import {
@@ -2558,6 +2558,21 @@ check('  the rest alphabetical', recipes.slice(1, 4), ['Beef Deluxe', 'Chicken B
     stockPurchasesValue(demoForStock.stockMovements, demoForStock.stockItems, 0, Number.MAX_SAFE_INTEGER), 205257);
   check('  shelf value unchanged', [Math.round(held.total * 100) / 100, held.uncosted], [33890.07, 1]);
 }
+
+/* ------------------------------------------------------ quantile (1E, Task 1) */
+// R-7: rank = (n − 1) × p over [1,2,3,4,5].
+//   p50: rank 2   → sorted[2] = 3
+//   p80: rank 3.2 → 4 + 0.2 × (5 − 4) = 4.2
+//   p0:  rank 0   → 1;  p100: rank 4 → 5
+check('quantile: [1..5] p50 = 3', quantile([1, 2, 3, 4, 5], 0.5), 3);
+check('quantile: [1..5] p80 = 4.2', quantile([1, 2, 3, 4, 5], 0.8), 4.2);
+check('quantile: [1..5] p0 = 1', quantile([1, 2, 3, 4, 5], 0), 1);
+check('quantile: [1..5] p100 = 5', quantile([1, 2, 3, 4, 5], 1), 5);
+// Unsorted input sorts first: [5,1,4,2,3] is the same sample.
+check('quantile: order of input does not matter', quantile([5, 1, 4, 2, 3], 0.8), 4.2);
+// Nearest-rank would give 4 at p80 — the staircase the doc comment rules out.
+check('  wrong answer (nearest rank 4) is not returned', quantile([1, 2, 3, 4, 5], 0.8) === 4, false);
+check('quantile: empty is null, not 0', quantile([], 0.5), null);
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
 process.exit(failures === 0 ? 0 : 1);
