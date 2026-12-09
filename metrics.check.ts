@@ -55,7 +55,8 @@ import { pickerOrder } from './src/app/inventory/StockPicker';
 import { recipeOrder } from './src/app/inventory/AssignScreen';
 import { inventoryCaption, ordersCaption } from './src/app/components/HomeScreen';
 import * as XLSX from 'xlsx';
-import { buildSummaryWorkbook } from './src/app/analytics/workbook';
+import { buildSalesReportWorkbook, buildSummaryWorkbook } from './src/app/analytics/workbook';
+import { salesReportSheets, type SalesReportInput } from './src/app/analytics/salesReport';
 import { takeOffRefusal } from './src/app/inventory/ItemSheet';
 import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
@@ -3178,6 +3179,88 @@ console.log('\nIdle cutoff');
   check('  wrong answer (1,384.62, the box on every unit) is not it', beCell === 1384.62, false);
   check('  and that wrong answer is what no mix gives',
     Math.round(breakEven(totalsFor(wbOrders), costSummary(wbCosts)).revenue! * 100) / 100, 1384.62);
+}
+
+/* -------------------------------------- Phase 6: the Sales report (D1, D2, D6) */
+{
+  console.log('\nPhase 6 — the Sales report: sheets by period, totals as formulas');
+  // Local dates, so the sheet names hold in any zone.
+  const at = (m: number, d: number, h: number, min = 0) => new Date(2026, m - 1, d, h, min).getTime();
+  const burger = (qty: number) => line('wb-burger', 'Burger', qty, 500, 200);
+  const coke = (qty: number) => line('wb-coke', 'Coke', qty, 100);
+  const srMenu: MenuItem[] = [
+    { id: 'wb-burger', name: 'Burger', price: 500, showInOrderMode: true, category: 'Food' },
+    { id: 'wb-coke', name: 'Coke', price: 100, showInOrderMode: true, category: 'Drinks' },
+  ];
+  // a1  3 Aug 12:00  2 Burger, costed 200 each  → net 1,000, cost 400, profit 600
+  // a2  3 Aug 13:30  1 Coke, no cost on file    → net 100, cost and profit blank
+  // a3 17 Aug 18:00  1 Burger, Rs 50 off        → net 450, cost 200, profit 250
+  // v1 17 Aug 19:00  voided                     → in no sheet
+  // s1  2 Sep 12:00  2 Coke, no cost            → net 200, cost blank
+  const srOrders = [
+    order({ id: 'a1', orderNumber: '01', items: [burger(2)], subtotal: 1000, total: 1000, timestamp: at(8, 3, 12), paid: 'cash' }),
+    order({ id: 'a2', orderNumber: '02', items: [coke(1)], subtotal: 100, total: 100, timestamp: at(8, 3, 13, 30), paid: 'transfer' }),
+    order({ id: 'a3', orderNumber: '03', items: [burger(1)], subtotal: 500, discountAmount: 50, total: 450, timestamp: at(8, 17, 18), paid: 'cash' }),
+    order({ id: 'v1', orderNumber: '04', items: [burger(1)], subtotal: 500, total: 500, timestamp: at(8, 17, 19), voidedAt: at(8, 17, 19, 5) }),
+    order({ id: 's1', orderNumber: '05', items: [coke(2)], subtotal: 200, total: 200, timestamp: at(9, 2, 12), paid: 'cash' }),
+  ];
+  const srInput = (kind: SalesReportInput['scope']['kind']): SalesReportInput => ({
+    scope: {
+      kind, label: 'Test', range: { start: at(8, 1, 0), end: at(10, 1, 0), label: 'Test' },
+      orders: srOrders,
+      // Rs 4 a ticket over the 4 live tickets: 4 × 4 = 16.
+      costs: [cost({ id: 'sr-bags', amount: 4, basis: 'per-order', note: 'Bags', timestamp: at(8, 3, 9) })],
+    },
+    menuItems: srMenu, menuCategories: [], stockItems: [], movements: [], sessions: [], events: [],
+    generatedAt: at(10, 1, 9),
+  });
+  const sheets = salesReportSheets(srInput('range'));
+  const sheet = (name: string) => sheets.find(s => s.name === name)!.rows;
+  check('sales report: a date scope → a sheet per month',
+    sheets.map(s => s.name), ['Summary', '2026-08', '2026-09', 'By item', 'Stock', 'Costs']);
+  const aug = sheet('2026-08');
+  // header, a1, a2, 3 Aug total, a3, 17 Aug total, month total = 7 rows.
+  check('  August: 7 rows — 3 orders, 2 day totals, a month total, a header', aug.length, 7);
+  check('  the voided order is in no row', aug.some(r => r[2] === '04'), false);
+  // Column I is net revenue. 3 Aug: 1,000 + 100 = 1,100, over rows 2–3.
+  check('  3 Aug total: SUM(I2:I3) = 1,100', aug[3][8], { t: 'n', v: 1100, f: 'SUM(I2:I3)' });
+  // The month total adds the two day totals, rows 4 and 6: 1,100 + 450 = 1,550.
+  check('  month total: SUM(I4,I6) = 1,550', aug[6][8], { t: 'n', v: 1550, f: 'SUM(I4,I6)' });
+  // The regression: a baked number in the total cell, which would not move
+  // when a row is deleted.
+  check('  wrong answer (a baked number) is not it', typeof aug[6][8] === 'number', false);
+  // And the other wrong total: SUM over the whole column counts each order
+  // twice — once itself, once in its day — 1,550 × 2 = 3,100.
+  check('  wrong answer (3,100, the column summed whole) is not it', (aug[6][8] as { v: number }).v === 3100, false);
+  // Column L is cost. 3 Aug: 400 + blank = 400 — the blank is not a zero.
+  check('  3 Aug cost: the costed order only, 400', aug[3][11], { t: 'n', v: 400, f: 'SUM(L2:L3)' });
+  const sep = sheet('2026-09');
+  // 2 Sep's only order has no cost: its total is blank (D6), not a formula
+  // that comes to 0.
+  check('  2 Sep cost total: blank, not 0', sep[2][11], null);
+  check('  and the September month total for cost: blank', sep[3][11], null);
+  // Summary: net revenue across both months, 1,550 + 200 = 1,750.
+  const net = sheet('Summary').find(r => r[0] === 'Net revenue')![1];
+  check("  summary net revenue: SUM('2026-08'!I7,'2026-09'!I4) = 1,750", net,
+    { t: 'n', v: 1750, f: "SUM('2026-08'!I7,'2026-09'!I4)" });
+  // Cost only where a month holds one: September's is blank, so it is left out.
+  const srCost = sheet('Summary').find(r => r[0] === 'Cost (costed lines only)')![1];
+  check("  summary cost: August's alone, 600", srCost, { t: 'n', v: 600, f: "SUM('2026-08'!L7)" });
+  // By item, August: Burger 2 + 1 = 3 units (the void is out); Coke is uncosted.
+  const augItems = sheet('By item').filter(r => r[0] === '2026-08');
+  check('  by item: Burger, 3 units in August', augItems.find(r => r[1] === 'Burger')![3], 3);
+  check('  by item: Coke has no cost on file → blank', augItems.find(r => r[1] === 'Coke')![5], null);
+  // Costs: Rs 4 × 4 live tickets = 16.
+  check('  costs: the bags, Rs 4 × 4 tickets = 16', sheet('Costs')[1][5], 16);
+  check('  costs: the basis total is a formula', sheet('Costs')[2][5], { t: 'n', v: 16, f: 'SUM(F2:F2)' });
+  // A session or an event: a sheet per day.
+  check('sales report: a session → a sheet per day',
+    salesReportSheets(srInput('session')).map(s => s.name),
+    ['Summary', '2026-08-03', '2026-08-17', '2026-09-02', 'By item', 'Stock', 'Costs']);
+  // Written and read back: the total cell carries its formula into the file.
+  const book = XLSX.read(buildSalesReportWorkbook(srInput('range')), { type: 'array' });
+  check('  written: August I7 carries SUM(I4,I6)', book.Sheets['2026-08'].I7?.f, 'SUM(I4,I6)');
+  check('  written: September L3 is absent, not 0', book.Sheets['2026-09'].L3, undefined);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);

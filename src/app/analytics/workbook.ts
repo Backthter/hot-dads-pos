@@ -6,6 +6,7 @@ import {
   tradingHours, voidStats, type DateRange,
 } from './metrics';
 import { eventGroups, sessionTradingHours } from '../lib/sessions';
+import { salesReportSheets, type SalesReportInput, type SheetCell } from './salesReport';
 import { MOVEMENT_LABELS, consumptionRate, reorderList } from '../lib/inventory';
 import type {
   Category, CostEntry, InventorySnapshot, MenuItem, MenuItemStockAssignment, Order, OversellEvent,
@@ -482,8 +483,38 @@ export function buildSummaryWorkbook(input: WorkbookInput): Uint8Array {
   return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));
 }
 
+/* ----------------------------------------------------------- sales report */
+
+/** Column widths for an array-of-arrays sheet, from what each column holds. */
+function fitRows(rows: SheetCell[][]): XLSX.ColInfo[] {
+  const widths: number[] = [];
+  for (const row of rows) {
+    row.forEach((cell, c) => {
+      const text = cell === null ? '' : typeof cell === 'object' ? String(cell.v) : String(cell);
+      widths[c] = Math.max(widths[c] ?? 8, text.length + 2);
+    });
+  }
+  return widths.map(w => ({ wch: Math.min(48, w) }));
+}
+
+/**
+ * The Sales report, written. The sheets themselves — every row, every formula —
+ * come from `salesReportSheets`, which is pure and checked; this only hands them
+ * to the library. A `null` cell is skipped by `aoa_to_sheet`, so it arrives
+ * blank, and a formula cell is written as given.
+ */
+export function buildSalesReportWorkbook(input: SalesReportInput): Uint8Array {
+  const wb = XLSX.utils.book_new();
+  for (const spec of salesReportSheets(input)) {
+    const sheet = XLSX.utils.aoa_to_sheet(spec.rows);
+    sheet['!cols'] = fitRows(spec.rows);
+    XLSX.utils.book_append_sheet(wb, sheet, spec.name.slice(0, 31));
+  }
+  return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));
+}
+
 /** `pos-data-2026-08-17.xlsx` — sortable, and obvious in a folder listing. */
-export function exportFileName(kind: 'data' | 'summary', at: number): string {
+export function exportFileName(kind: 'data' | 'summary' | 'sales', at: number): string {
   const d = new Date(at);
   const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const time = `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
