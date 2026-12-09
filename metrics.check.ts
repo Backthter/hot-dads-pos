@@ -44,7 +44,8 @@ import { crossingLabel, sessionDay } from './src/app/analytics/tabs/FinanceTable
 import { presetGroup, undoPartner, visibleStockRows } from './src/app/analytics/StockHistory';
 import { buildDemoSnapshot } from './demo/data';
 import {
-  addOnsFor, describeTally, groupLines, lineKey, stockUsageForCart, sumTallies, ticketTally,
+  addOnsFor, describeGrillOffer, describeTally, fitOnGrill, grillLoad, grillOffer, groupLines, lineKey,
+  stockUsageForCart, sumTallies, ticketTally,
   voidInLists, withLineAdded, withLineRemoved,
 } from './src/app/lib/orders';
 import { isDealItem } from './src/app/lib/menu';
@@ -2999,6 +3000,44 @@ console.log('\nIdle cutoff');
   check('use up: 12 of 10 is refused', takeOffRefusal(12, 10, 'pcs'), 'Only 10 pcs on the shelf. If there are really more, Count it first.');
   check('use up: in kg as the shelf reads', takeOffRefusal(5000, 4200, 'g'), 'Only 4.2 kg on the shelf. If there are really more, Count it first.');
   check('use up: nothing left', takeOffRefusal(1, 0, 'pcs'), 'The app thinks there are none left. If there are, Count them first.');
+}
+
+/* --------------------------------------------- Phase 3: the grill, in patties */
+{
+  console.log('\nPhase 3 — grillLoad and fitOnGrill');
+  // Meal Deal = 2 Beef Deluxe (2 patties each) + 2 Coke: 2 × 2 = 4.
+  check('grill: Meal Deal loads 4', grillLoad({ items: [tl('m-meal')] }, demoMenu), 4);
+  // Classic (1) + Extra patty on it (+1): one double, 2.
+  check('grill: Classic + Extra patty loads 2', grillLoad({ items: [tl('m-classic'), tl('m-xpatty', 1, 'm-classic')] }, demoMenu), 2);
+  check('grill: Loaded Fries loads 0', grillLoad({ items: [tl('m-fries')] }, demoMenu), 0);
+  // 2 Classic (1 each) + 1 Deluxe (2) = 4; the extra cheese adds nothing.
+  check('grill: 2 Classic + Deluxe + cheese loads 4',
+    grillLoad({ items: [tl('m-classic', 2), tl('m-deluxe'), tl('m-xcheese', 1, 'm-classic')] }, demoMenu), 4);
+  // A 3-patty ticket, 6 of 8 on: room 8 − 6 = 2, needs 3, so 2.
+  check('fit: 3-patty ticket, 6 of 8 used → 2', fitOnGrill({ load: 3, loaded: 0, used: 6, capacity: 8 }), 2);
+  check('fit: 0 room → 0', fitOnGrill({ load: 3, loaded: 0, used: 8, capacity: 8 }), 0);
+  // Part-loaded 2 of 3, grill now 7 of 8 (its 2 included): 1 left, 1 room → 1.
+  check('fit: part-loaded 2 of 3, 7 of 8 → 1', fitOnGrill({ load: 3, loaded: 2, used: 7, capacity: 8 }), 1);
+  check('fit: capacity lowered under a full grill → 0, not negative',
+    fitOnGrill({ load: 2, loaded: 0, used: 10, capacity: 8 }), 0);
+  // Two 4-patty tickets on an 8-patty grill: used 8. Counting tickets says 2
+  // of 8, room 6, and a 3-patty ticket "fits" — the wrong answer.
+  const onGrill = [{ items: [tl('m-meal')] }, { items: [tl('m-deluxe', 2)] }];
+  const used = onGrill.reduce((n, o) => n + grillLoad(o, demoMenu), 0);
+  check('fit: two 4-patty tickets fill 8', used, 8);
+  check('  a 3-patty ticket gets 0', fitOnGrill({ load: 3, loaded: 0, used, capacity: 8 }), 0);
+  check('  wrong answer (counting tickets: 3) is not it',
+    fitOnGrill({ load: 3, loaded: 0, used: onGrill.length, capacity: 8 }) === fitOnGrill({ load: 3, loaded: 0, used, capacity: 8 }), false);
+
+  console.log('\nPhase 3 — what the Grill target offers');
+  check('offer: 3 with room 2 → put 2 of 3', grillOffer({ load: 3, loaded: 0, used: 6, capacity: 8 }), { kind: 'part', put: 2, of: 3 });
+  check('  says "2 of 3 fit — put 2 on"',
+    describeGrillOffer(grillOffer({ load: 3, loaded: 0, used: 6, capacity: 8 })), '2 of 3 fit — put 2 on');
+  check('offer: no room → full', grillOffer({ load: 3, loaded: 0, used: 8, capacity: 8 }), { kind: 'full', of: 3 });
+  check('  says "Grill full"', describeGrillOffer({ kind: 'full', of: 3 }), 'Grill full');
+  check('offer: fits → all, no caption', describeGrillOffer(grillOffer({ load: 2, loaded: 0, used: 0, capacity: 8 })), null);
+  // Fries load 0: fits even when the grill is full.
+  check('offer: Fries on a full grill → all', grillOffer({ load: 0, loaded: 0, used: 8, capacity: 8 }).kind, 'all');
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);

@@ -386,6 +386,72 @@ export function describeTally(t: TicketTally): string {
   return `${head} — ${detail}`;
 }
 
+/* --------------------------------------------------------------- the grill */
+
+/**
+ * A ticket's grill load: its patties (Phase 3, D1).
+ *
+ * Σ size × count over `ticketTally`'s `bySize`, so a Meal Deal of two Deluxe
+ * doubles is 4 and a Classic with an extra patty is 2 — the add-on's patty
+ * lands on its burger round-robin, as the tally already decides (ADR-032).
+ * Read from the **current** menu, like the tally: it is the grill's working
+ * load, not a historical figure. A ticket with no burgers loads 0, and a load
+ * of 0 always fits.
+ */
+export function grillLoad(order: Pick<Order, 'items'>, menu: MenuItem[]): number {
+  const { bySize } = ticketTally(order.items, menu);
+  return Object.entries(bySize).reduce((n, [size, count]) => n + Number(size) * count, 0);
+}
+
+/**
+ * How many more of a ticket's patties can go on the grill now.
+ *
+ * `load` is the ticket's patties, `loaded` how many of them are already on,
+ * `used` the patties on the grill across every ticket, `capacity` how many fit.
+ * The smaller of what the ticket still needs and the room left; never negative,
+ * even when the capacity was lowered under a full grill.
+ *
+ * Counts patties, never tickets: two four-patty tickets fill an eight-patty
+ * grill, where counting tickets would call it a quarter full.
+ */
+export function fitOnGrill({ load, loaded, used, capacity }: {
+  load: number; loaded: number; used: number; capacity: number;
+}): number {
+  const left = Math.max(0, load - loaded);
+  const room = Math.max(0, capacity - used);
+  return Math.min(left, room);
+}
+
+/**
+ * What the Grill target can do for a ticket (Phase 3, D4).
+ *
+ * `all` — everything it still needs fits (or it needs nothing: no burgers).
+ * `part` — `put` of the `of` it still needs fit; releasing puts those on.
+ * `full` — no room at all; the target is disabled and says so.
+ *
+ * One function decides both what the target says and what releasing on it
+ * does, so the label cannot promise what the move will not do.
+ */
+export type GrillOffer =
+  | { kind: 'all'; put: number }
+  | { kind: 'part'; put: number; of: number }
+  | { kind: 'full'; of: number };
+
+export function grillOffer(args: { load: number; loaded: number; used: number; capacity: number }): GrillOffer {
+  const left = Math.max(0, args.load - args.loaded);
+  const put = fitOnGrill(args);
+  if (put >= left) return { kind: 'all', put };
+  if (put === 0) return { kind: 'full', of: left };
+  return { kind: 'part', put, of: left };
+}
+
+/** The Grill target's caption when it is not simply *Grill*. */
+export function describeGrillOffer(offer: GrillOffer): string | null {
+  if (offer.kind === 'part') return `${offer.put} of ${offer.of} fit — put ${offer.put} on`;
+  if (offer.kind === 'full') return 'Grill full';
+  return null;
+}
+
 /** How many orders count towards the sequence. Voids do not. */
 export function liveOrderCount(orders: Order[]): number {
   return orders.reduce((n, order) => (order.voidedAt ? n : n + 1), 0);
