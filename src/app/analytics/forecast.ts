@@ -1,6 +1,7 @@
 import { orderMoney, quantile } from './metrics';
 import { sessionTradingMs } from '../lib/sessions';
-import type { Order, TradingSession } from '../types';
+import { requirementsFor } from '../lib/inventory';
+import type { MenuItem, MenuItemStockAssignment, Order, StockItem, TradingSession } from '../types';
 
 /**
  * Forecasting (Phase 1E).
@@ -318,4 +319,133 @@ export function breakEvenEta(
     }
   }
   return { kind: 'unlikely' };
+}
+
+/* ------------------------------------------------------------------ prep */
+
+/**
+ * What each menu item was asked for in one session (D4):
+ * `demand = unitsSold + oversoldQuantity`, per line, voids excluded.
+ *
+ * In this program an oversold unit is one rung up past what the shelf said it
+ * had — "Add anyway" — so it is *inside* `quantity` as well as counted in
+ * `oversoldQuantity`. The sum therefore counts it twice, and that is D4 as
+ * written: each sale made past an empty shelf stands in for the customer who
+ * would have been turned away had the shelf really been empty, because the
+ * ones who were turned away left no record at all. An item that keeps running
+ * out is the one whose sales under-state what it could sell, and this is the
+ * one place that is corrected for. `PHASE-1E-FORECASTING.md` flags it for the
+ * owner.
+ *
+ * Add-ons and deals are menu items like any other and are counted as
+ * themselves; a deal's burgers are not added to the burger's demand, because
+ * the prep list rolls both up to ingredients through `requirementsFor`.
+ */
+export function sessionDemand(orders: Order[], sessionId: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const o of orders) {
+    if (o.sessionId !== sessionId || o.voidedAt) continue;
+    for (const line of o.items) {
+      const demand = line.quantity + (line.oversoldQuantity ?? 0);
+      out.set(line.menuItemId, (out.get(line.menuItemId) ?? 0) + demand);
+    }
+  }
+  return out;
+}
+
+export interface PrepItemRow {
+  menuItem: MenuItem;
+  /** p50 of per-session demand. */
+  typical: number;
+  /** The chosen quantile of per-session demand, rounded up to a whole one. */
+  suggested: number;
+}
+
+export interface PrepIngredientRow {
+  stockItem: StockItem;
+  /** What the suggested prep takes, through the recipes. Base units. */
+  needed: number;
+  /** On the shelf now; never below zero. */
+  have: number;
+  /** `needed − have`, or 0 when there is enough. */
+  short: number;
+}
+
+export type PrepList =
+  | { kind: 'tooFew'; basis: ComparableBasis; have: number }
+  | {
+      kind: 'list';
+      basis: ComparableBasis;
+      /** How many sessions the quantiles were taken over. */
+      sessions: number;
+      items: PrepItemRow[];
+      ingredients: PrepIngredientRow[];
+    };
+
+/**
+ * How much to prep for one service (D5, D6).
+ *
+ * For each menu item, the `p`-quantile of its demand per session over the
+ * sessions like the next one (`basis`; the newest eight). A session in which an
+ * item sold nothing counts as a demand of 0 — that is an observation, and
+ * leaving it out would prep for the good days only. Rounded up, because half a
+ * burger cannot be made.
+ *
+ * A quantile, not the mean, because running out and having some left over do
+ * not cost the same: leftover mince goes in the freezer, a stockout is a lost
+ * sale. p80 by default; the slider runs from p50 (lean) to p95.
+ *
+ * Then the ingredients, through `requirementsFor` (deals flattened, add-ons
+ * just items), against what is on the shelf. Fewer than `MIN_COMPARABLE`
+ * sessions and there is no list, as with pace.
+ *
+ * This is a target, so it does not take `now` (convention 5): the same history
+ * gives the same list whenever it is read.
+ */
+export function prepList(input: {
+  menuItems: MenuItem[];
+  assignments: MenuItemStockAssignment[];
+  stockItems: StockItem[];
+  orders: Order[];
+  sessions: TradingSession[];
+  basis: ComparableBasis;
+  p: number;
+}): PrepList {
+  const { menuItems, assignments, stockItems, orders, sessions, basis, p } = input;
+  const traded = new Set(orders.filter(o => o.sessionId && !o.voidedAt).map(o => o.sessionId!));
+  const pool = sessions.filter(s => s.status === 'ended' && traded.has(s.id));
+  const similar = sessionsLike(pool, basis);
+  if (similar.length < MIN_COMPARABLE) return { kind: 'tooFew', basis, have: similar.length };
+
+  const demands = similar.map(s => sessionDemand(orders, s.id));
+  const items: PrepItemRow[] = [];
+  for (const menuItem of menuItems) {
+    const per = demands.map(d => d.get(menuItem.id) ?? 0);
+    // Rounded to a millionth before the ceiling, so 3.0000000001 of floating
+    // point dust is 3 and not 4.
+    const suggested = Math.ceil(Math.round(quantile(per, p)! * 1e6) / 1e6);
+    if (suggested <= 0) continue;
+    items.push({ menuItem, typical: quantile(per, 0.5)!, suggested });
+  }
+  items.sort((a, b) => b.suggested - a.suggested || a.menuItem.name.localeCompare(b.menuItem.name));
+
+  const needed = new Map<string, number>();
+  for (const row of items) {
+    for (const [stockId, qty] of requirementsFor(row.menuItem, menuItems, assignments)) {
+      needed.set(stockId, (needed.get(stockId) ?? 0) + qty * row.suggested);
+    }
+  }
+  const ingredients: PrepIngredientRow[] = [];
+  for (const [stockId, need] of needed) {
+    const stockItem = stockItems.find(s => s.id === stockId);
+    if (!stockItem) continue;
+    const have = Math.max(0, stockItem.quantity);
+    ingredients.push({ stockItem, needed: need, have, short: Math.max(0, need - have) });
+  }
+  // What is short first, because that is the shopping; then by name. Not by
+  // how short — grams and pieces do not sort against each other.
+  ingredients.sort((a, b) =>
+    Number(b.short > 0) - Number(a.short > 0) || a.stockItem.name.localeCompare(b.stockItem.name));
+
+  return { kind: 'list', basis, sessions: similar.length, items, ingredients };
 }

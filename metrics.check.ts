@@ -14,9 +14,9 @@ import {
 } from './src/app/analytics/metrics';
 import {
   breakEvenEta, comparableSessions, paceCurve, paceCurves, projectSession, sessionsLike, shareAt,
-  tradingOffsets,
+  tradingOffsets, prepList, sessionDemand,
 } from './src/app/analytics/forecast';
-import type { Projection } from './src/app/analytics/forecast';
+import type { ComparableBasis, Projection } from './src/app/analytics/forecast';
 import { describeBasis, describePace } from './src/app/analytics/tabs/PacePanel';
 import { buildMovement, effectiveMovements, postMovements } from './src/app/lib/inventory';
 import {
@@ -2726,6 +2726,73 @@ console.log('\nPace panel');
     describeBasis({ kind: 'weekday', day: 6 }, 8), describeBasis({ kind: 'event', eventId: 'x' }, 5),
     describeBasis({ kind: 'all' }, 8)],
   ['8 recent Saturdays', '5 earlier days of this event', '8 recent sessions']);
+}
+
+/* ---------------------------------------------------- prep list (1E, Task 4) */
+// Five ended sessions. Burger sold 10 every time and ran out every time —
+// 3 of those 10 rung up past the shelf — so demand is 10 + 3 = 13 each time.
+// Fries sold 2, 4, 6, 8, 10. One Meal Deal (two burgers) each time.
+//   Burger: [13 ×5] → p50 13, p80 13.           Mean sales would say 10.
+//   Fries:  p50 rank 2 → 6; p80 rank 3.2 → 8 + .2 × 2 = 8.4 → 9;
+//           p95 rank 3.8 → 8 + .8 × 2 = 9.6 → 10.
+//   Deal:   1 each → 1.
+// Ingredients at p80: patty 13 + 2 × 1 = 15, have 6 → short 9;
+// bun 15, have 20 → short 0; potato 9 × 150 g = 1,350 g, have 1,000 → 350.
+console.log('\nPrep list');
+{
+  const prepMenu: MenuItem[] = [
+    { id: 'pb', name: 'Burger', price: 300, showInOrderMode: true, category: 'Burgers' },
+    { id: 'pf', name: 'Fries', price: 150, showInOrderMode: true, category: 'Sides' },
+    { id: 'pd', name: 'Meal Deal', price: 700, showInOrderMode: true, category: 'Deals',
+      dealItems: [{ menuItemId: 'pb', name: 'Burger', quantity: 2 }] },
+    { id: 'pw', name: 'Water', price: 50, showInOrderMode: true, category: 'Drinks' },
+  ];
+  const prepRecipes: MenuItemStockAssignment[] = [
+    { menuItemId: 'pb', stockItemId: 'pat', quantityPerItem: 1 },
+    { menuItemId: 'pb', stockItemId: 'bun', quantityPerItem: 1 },
+    { menuItemId: 'pf', stockItemId: 'pot', quantityPerItem: 150 },
+  ];
+  const prepShelf: StockItem[] = [
+    { id: 'pat', name: 'Patty', quantity: 6, unit: 'pcs', lowStockThreshold: 0, costPerUnit: 50 },
+    { id: 'bun', name: 'Bun', quantity: 20, unit: 'pcs', lowStockThreshold: 0, costPerUnit: 10 },
+    { id: 'pot', name: 'Potato', quantity: 1000, unit: 'g', lowStockThreshold: 0, costPerUnit: 0.1 },
+  ];
+  const DAYS = 24 * HOUR;
+  const prepSessions: TradingSession[] = [0, 1, 2, 3, 4].map(k => ({
+    id: `ps${k}`, name: `S${k}`, status: 'ended', startedAt: T + k * DAYS, endedAt: T + k * DAYS + 4 * HOUR,
+    ticketCounter: 3, pausedMs: 0,
+  }));
+  const prepOrders: Order[] = prepSessions.flatMap((s, k) => [
+    order({ id: `${s.id}-a`, sessionId: s.id, timestamp: s.startedAt + HOUR,
+      items: [{ ...line('pb', 'Burger', 10, 300), oversoldQuantity: 3 }] }),
+    order({ id: `${s.id}-b`, sessionId: s.id, timestamp: s.startedAt + HOUR,
+      items: [line('pf', 'Fries', 2 * (k + 1), 150), line('pd', 'Meal Deal', 1, 700)] }),
+    // A void is not demand: 50 burgers that never happened.
+    order({ id: `${s.id}-v`, sessionId: s.id, timestamp: s.startedAt + HOUR, voidedAt: T,
+      items: [line('pb', 'Burger', 50, 300)] }),
+  ]);
+  const prep = (p: number, basis: ComparableBasis = { kind: 'all' }) => prepList({
+    menuItems: prepMenu, assignments: prepRecipes, stockItems: prepShelf, orders: prepOrders,
+    sessions: prepSessions, basis, p,
+  });
+  const p80 = prep(0.8);
+  const rows = p80.kind === 'list' ? p80.items.map(r => [r.menuItem.name, r.typical, r.suggested]) : p80;
+  check('prep: items at p80', rows, [['Burger', 13, 13], ['Fries', 6, 9], ['Meal Deal', 1, 1]]);
+  // The item that sold out every time is prepped for more than it sold.
+  check('  sold out every time → more than it sold', p80.kind === 'list' && p80.items[0].suggested > 10, true);
+  check('  wrong answer (mean sales, 10) is not it', p80.kind === 'list' && p80.items[0].suggested === 10, false);
+  check('  water, never sold, is not on the list', p80.kind === 'list' && p80.items.some(r => r.menuItem.id === 'pw'), false);
+  check('prep: ingredients, short ones first',
+    p80.kind === 'list' ? p80.ingredients.map(r => [r.stockItem.name, r.needed, r.have, r.short]) : p80,
+    [['Patty', 15, 6, 9], ['Potato', 1350, 1000, 350], ['Bun', 15, 20, 0]]);
+  const fries = (p: number) => { const l = prep(p); return l.kind === 'list' ? l.items.find(r => r.menuItem.id === 'pf')!.suggested : null; };
+  check('prep: p50 / p80 / p95 for fries', [fries(0.5), fries(0.8), fries(0.95)], [6, 9, 10]);
+  check('  p95 suggests more than p50', (fries(0.95) ?? 0) > (fries(0.5) ?? 0), true);
+  // Five consecutive days cover five weekdays; the sixth day's is not one of them.
+  const unseen = new Date(T + 5 * DAYS).getDay();
+  check('prep: a weekday with no sessions → too few',
+    prep(0.8, { kind: 'weekday', day: unseen }), { kind: 'tooFew', basis: { kind: 'weekday', day: unseen }, have: 0 });
+  check('prep: demand counts the oversold once more', sessionDemand(prepOrders, 'ps0').get('pb'), 13);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
