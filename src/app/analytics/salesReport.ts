@@ -59,7 +59,25 @@ export interface SheetSpec {
   name: string;
   /** The first row is the header. */
   rows: SheetCell[][];
+  /**
+   * Columns (0-based) that hold rupees. Their numbers are written with
+   * `RUPEE_FORMAT`; a units column beside them is not, so 3 burgers never
+   * reads as Rs 3.
+   */
+  money?: number[];
+  /** Only these rows (0-based) of the money columns — for the Summary, whose
+   *  one value column holds counts and rupees both. Absent: every row. */
+  moneyRows?: number[];
+  /** Filter buttons on the header row. Data sheets only; not the Summary. */
+  filter?: boolean;
 }
+
+/**
+ * How a rupee cell displays (D3): `Rs 1,161`, rounded to the rupee as the app
+ * shows money (`money` in `AnalyticsUI.tsx`). Display only — the cell keeps its
+ * exact value, so a sum is of the real figures.
+ */
+export const RUPEE_FORMAT = '"Rs "#,##0';
 
 export type ReportGrain = 'month' | 'day';
 
@@ -232,9 +250,11 @@ export function periodSheet(
     dayTotals.push(rows.length);
   }
 
+  const spec = (): SheetSpec => ({ name: key, rows, money: PERIOD_MONEY_COLUMNS, filter: true });
+
   // A day sheet is one day: its day total is the sheet's total.
   if (grain === 'day') {
-    return { spec: { name: key, rows }, totalRow: rows.length };
+    return { spec: spec(), totalRow: rows.length };
   }
 
   rows.push(totalRow([key, 'Month total'], c => {
@@ -244,7 +264,7 @@ export function periodSheet(
       values: held.map(r => valueOf(rows[r - 1][c])),
     };
   }));
-  return { spec: { name: key, rows }, totalRow: rows.length };
+  return { spec: spec(), totalRow: rows.length };
 }
 
 /* ----------------------------------------------------------- the workbook */
@@ -435,11 +455,19 @@ export function salesReportSheets(input: SalesReportInput): SheetSpec[] {
     ['Voided orders are in none of the sheets. Cost and gross profit cover the lines that carry a cost; a blank is unknown, not zero.'],
   ];
 
+  // The Summary's value column holds counts (Orders, Items) as well as rupees,
+  // so only the rupee rows take the format.
+  const RUPEE_FIGURES = new Set([
+    'Gross', 'Discount', 'Net revenue', 'Tax', 'Collected',
+    'Cost (costed lines only)', 'Gross profit (costed lines only)',
+  ]);
+  const summaryMoneyRows = summary.flatMap((r, i) => RUPEE_FIGURES.has(r[0] as string) ? [i] : []);
+
   return [
-    { name: 'Summary', rows: summary },
+    { name: 'Summary', rows: summary, money: [1], moneyRows: summaryMoneyRows },
     ...sheets.map(s => s.spec),
-    { name: 'By item', rows: byItem },
-    { name: 'Stock', rows: stock },
-    { name: 'Costs', rows: costs },
+    { name: 'By item', rows: byItem, money: [4, 5, 6], filter: true },
+    { name: 'Stock', rows: stock, money: [4], filter: true },
+    { name: 'Costs', rows: costs, money: [5], filter: true },
   ];
 }

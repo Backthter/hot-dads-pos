@@ -6,7 +6,7 @@ import {
   tradingHours, voidStats, type DateRange,
 } from './metrics';
 import { eventGroups, sessionTradingHours } from '../lib/sessions';
-import { salesReportSheets, type SalesReportInput, type SheetCell } from './salesReport';
+import { RUPEE_FORMAT, salesReportSheets, type SalesReportInput, type SheetCell } from './salesReport';
 import { MOVEMENT_LABELS, consumptionRate, reorderList } from '../lib/inventory';
 import type {
   Category, CostEntry, InventorySnapshot, MenuItem, MenuItemStockAssignment, Order, OversellEvent,
@@ -70,8 +70,10 @@ function addSheet(wb: XLSX.WorkBook, name: string, rows: Record<string, unknown>
   const sheet = XLSX.utils.json_to_sheet(rows);
   if (rows.length > 0) {
     sheet['!cols'] = fit(rows);
-    // Freeze the header and turn on filters, so the sheet is usable on open.
-    sheet['!freeze'] = { xSplit: 0, ySplit: 1 } as never;
+    // Filters on, so the sheet is usable on open. The header is not frozen:
+    // the community build of `xlsx` (0.18.5) writes no pane into the sheet
+    // view, so there is no way to ask for one. A `!freeze` key stood here from
+    // the baseline until Phase 6 and did nothing (ADR-042).
     sheet['!autofilter'] = { ref: sheet['!ref'] as string };
   }
   XLSX.utils.book_append_sheet(wb, sheet, name.slice(0, 31));
@@ -498,16 +500,28 @@ function fitRows(rows: SheetCell[][]): XLSX.ColInfo[] {
 }
 
 /**
- * The Sales report, written. The sheets themselves — every row, every formula —
- * come from `salesReportSheets`, which is pure and checked; this only hands them
- * to the library. A `null` cell is skipped by `aoa_to_sheet`, so it arrives
- * blank, and a formula cell is written as given.
+ * The Sales report, written. The sheets themselves — every row, every formula,
+ * which columns are rupees — come from `salesReportSheets`, which is pure and
+ * checked; this only hands them to the library. A `null` cell is skipped by
+ * `aoa_to_sheet`, so it arrives blank, and a formula cell is written as given.
+ *
+ * Formatting (D3) is what 0.18.5's community build can write: the rupee number
+ * format and filter buttons. Not a frozen header — see `addSheet`.
  */
 export function buildSalesReportWorkbook(input: SalesReportInput): Uint8Array {
   const wb = XLSX.utils.book_new();
   for (const spec of salesReportSheets(input)) {
     const sheet = XLSX.utils.aoa_to_sheet(spec.rows);
     sheet['!cols'] = fitRows(spec.rows);
+    const rows = spec.moneyRows ?? spec.rows.map((_, r) => r).slice(1);
+    for (const r of rows) {
+      for (const c of spec.money ?? []) {
+        const cell = sheet[XLSX.utils.encode_cell({ r, c })] as XLSX.CellObject | undefined;
+        // Numbers only: a blank stays blank, and a label in the column stays text.
+        if (cell?.t === 'n') cell.z = RUPEE_FORMAT;
+      }
+    }
+    if (spec.filter && sheet['!ref']) sheet['!autofilter'] = { ref: sheet['!ref'] };
     XLSX.utils.book_append_sheet(wb, sheet, spec.name.slice(0, 31));
   }
   return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));

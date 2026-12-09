@@ -56,7 +56,7 @@ import { recipeOrder } from './src/app/inventory/AssignScreen';
 import { inventoryCaption, ordersCaption } from './src/app/components/HomeScreen';
 import * as XLSX from 'xlsx';
 import { buildSalesReportWorkbook, buildSummaryWorkbook } from './src/app/analytics/workbook';
-import { salesReportSheets, type SalesReportInput } from './src/app/analytics/salesReport';
+import { RUPEE_FORMAT, salesReportSheets, type SalesReportInput } from './src/app/analytics/salesReport';
 import { takeOffRefusal } from './src/app/inventory/ItemSheet';
 import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
@@ -3261,6 +3261,31 @@ console.log('\nIdle cutoff');
   const book = XLSX.read(buildSalesReportWorkbook(srInput('range')), { type: 'array' });
   check('  written: August I7 carries SUM(I4,I6)', book.Sheets['2026-08'].I7?.f, 'SUM(I4,I6)');
   check('  written: September L3 is absent, not 0', book.Sheets['2026-09'].L3, undefined);
+
+  // Formatting (D3): what 0.18.5 can write — the rupee format and filters.
+  // Read back with cellNF, which keeps each cell's number format as `z`.
+  const fmt = XLSX.read(buildSalesReportWorkbook(srInput('range')), { type: 'array', cellNF: true });
+  const augWs = fmt.Sheets['2026-08'];
+  check('formatting: the rupee format is Rs and thousands, no paise', RUPEE_FORMAT, '"Rs "#,##0');
+  check('  an order\'s net revenue (I2) is rupees', augWs.I2?.z, RUPEE_FORMAT);
+  check('  the month total (I7) is rupees, and still a formula', [augWs.I7?.z, augWs.I7?.f], [RUPEE_FORMAT, 'SUM(I4,I6)']);
+  // Column F is units. The wrong answer is 2 burgers shown as "Rs 2".
+  check('  units (F2) are not rupees', augWs.F2?.z === RUPEE_FORMAT, false);
+  // The header is text, and stays text (cellNF reads an unformatted cell as
+  // "General").
+  check('  the header (I1) is not formatted', augWs.I1?.z, 'General');
+  // Displayed, 1,550 reads as Rs 1,550.
+  check('  and it reads Rs 1,550', augWs.I7?.w, 'Rs 1,550');
+  // Header plus 6 rows, columns A–M: A1:M7.
+  check('  August has filter buttons over A1:M7', augWs['!autofilter'], { ref: 'A1:M7' });
+  const sumWs = fmt.Sheets['Summary'];
+  // Summary rows 1-based: 7 Orders, 8 Items, 11 Net revenue. Orders and Items
+  // are counts; the wrong answer is "Rs 4" orders.
+  check('  summary: Orders and Items are counts, not rupees',
+    [sumWs.B7?.z === RUPEE_FORMAT, sumWs.B8?.z === RUPEE_FORMAT], [false, false]);
+  check('  summary: Net revenue is rupees', sumWs.B11?.z, RUPEE_FORMAT);
+  check('  summary has no filter buttons', sumWs['!autofilter'], undefined);
+  check('  costs: the amount column is rupees', fmt.Sheets['Costs'].F2?.z, RUPEE_FORMAT);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
