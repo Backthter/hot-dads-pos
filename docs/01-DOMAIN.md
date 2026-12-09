@@ -807,6 +807,12 @@ For a **session scope**, trading hours are elapsed session time with pauses
 deducted. Quiet hours count — an empty hour at a market is still an hour of
 standing there paying for the pitch.
 
+Except the tail. A session left running after its last order — forgotten, not
+closed — is read by analytics as having ended **30 minutes after its last
+order** (ADR-037, `sessionForStats`). Quiet hours *between* orders still count;
+only the idle time after the last one is trimmed. Statistics only: the stored
+session and the session bar are unchanged.
+
 For a **date scope**, trading hours are the number of distinct clock hours in
 which anything sold at all, because there is nothing better to go on.
 

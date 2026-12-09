@@ -2,10 +2,10 @@
 
 **Now:** Phase 2 — Units and portions, in `plan/V1-REMAINING-PROMPT.md`. 1E is complete (`phases/PHASE-1E-FORECASTING.md`)
 **Default branch:** `master`
-**Checks:** 654 in `metrics.check.ts`, all passing — verified at the end of
-1E, which added 49. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
+**Checks:** 665 in `metrics.check.ts`, all passing — 1E added 49, the idle
+cutoff (ADR-037) 11. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
 writes a `package-lock.json` and flattens the layout.
-**Next ADR:** 037 — `02-DECISIONS.md` ends at ADR-036
+**Next ADR:** 038 — `02-DECISIONS.md` ends at ADR-037 (the idle cutoff, owner's direction, merged after 1E)
 
 This page is an index of plans, not a plan. One line per phase. If it takes ten
 minutes to read, it has stopped doing its job.

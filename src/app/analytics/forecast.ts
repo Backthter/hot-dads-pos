@@ -1,5 +1,5 @@
 import { orderMoney, quantile } from './metrics';
-import { sessionTradingMs } from '../lib/sessions';
+import { sessionTradingMs, tradingOffsets } from '../lib/sessions';
 import { requirementsFor } from '../lib/inventory';
 import type { MenuItem, MenuItemStockAssignment, Order, StockItem, TradingSession } from '../types';
 
@@ -81,50 +81,9 @@ export function comparableSessions(
 
 /* ----------------------------------------------------------- pace curves */
 
-/**
- * Where each moment falls on the session's *trading* clock — milliseconds since
- * it started, with its pauses taken out.
- *
- * **The pauses are placed, not known.** A session stores only the total it
- * spent paused (`pausedMs`), not when, so an order's trading offset cannot be
- * read off directly. The paused time is folded into the longest gaps between
- * consecutive orders (and the start and end), largest first, because a pause is
- * by definition a stretch with no sales in it — and the overnight gap of a
- * two-day market is far longer than anything else in the day. Without this, an
- * order taken the morning after counts the night as trading, and the curve
- * says the session was a fraction done at a point it had in fact finished.
- * `docs/OPEN.md` records that an exact answer needs a pause log.
- *
- * Returned in the order of `times`. Offsets never go below 0 and never run
- * backwards.
- */
-export function tradingOffsets(session: TradingSession, times: number[]): number[] {
-  const start = session.startedAt;
-  const end = Math.max(session.endedAt ?? start, ...times);
-  const order = times.map((t, i) => ({ t: Math.min(end, Math.max(start, t)), i }))
-    .sort((a, b) => a.t - b.t);
-
-  // Boundaries: start, every time in order, end. Gap k lies just before
-  // boundary k + 1, so the k-th sorted time is preceded by gaps 0..k.
-  const bounds = [start, ...order.map(o => o.t), end];
-  const gaps = bounds.slice(1).map((b, k) => b - bounds[k]);
-  const cut = gaps.map(() => 0);
-  let remaining = Math.max(0, session.pausedMs);
-  const bySize = gaps.map((g, k) => ({ g, k })).sort((a, b) => b.g - a.g || a.k - b.k);
-  for (const { g, k } of bySize) {
-    if (remaining <= 0) break;
-    cut[k] = Math.min(g, remaining);
-    remaining -= cut[k];
-  }
-
-  const out = new Array<number>(times.length);
-  let cutSoFar = 0;
-  order.forEach((o, k) => {
-    cutSoFar += cut[k];
-    out[o.i] = Math.max(0, o.t - start - cutSoFar);
-  });
-  return out;
-}
+// `tradingOffsets` lives in `lib/sessions.ts` since the idle cutoff needs it
+// too; re-exported so the forecasts keep reading it from here.
+export { tradingOffsets };
 
 export interface PaceCurve {
   sessionId: string;
