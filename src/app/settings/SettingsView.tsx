@@ -729,7 +729,6 @@ function MenuItemRow({
                           dealItems: item.dealItems!.map((d, i) => (i === index ? { ...d, quantity } : d)),
                         })}
                       />
-                      <span className="text-[var(--app-text-muted)] text-[14px]">×</span>
                       <div className="flex-1 min-w-0">
                         <Select
                           value={line.name}
