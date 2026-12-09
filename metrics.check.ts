@@ -52,6 +52,7 @@ import { formatTicket } from './src/print/printTicket';
 import { pickerOrder } from './src/app/inventory/StockPicker';
 import { recipeOrder } from './src/app/inventory/AssignScreen';
 import { inventoryCaption } from './src/app/components/HomeScreen';
+import { takeOffRefusal } from './src/app/inventory/ItemSheet';
 import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
 import { resolveScope, type Scope } from './src/app/analytics/scope';
@@ -2987,6 +2988,17 @@ console.log('\nIdle cutoff');
   check('home: one item, singular', inventoryCaption(0, 1), '1 menu item has no recipe');
   check('home: low only', inventoryCaption(4, 0), '4 running low');
   check('home: neither', inventoryCaption(0, 0), 'Stock and recipes');
+}
+
+/* ------------------------------------- Phase 2: Use up stops at the shelf */
+{
+  console.log('\nPhase 2 — Use up cannot go below zero');
+  check('use up: 3 of 10 is fine', takeOffRefusal(3, 10, 'pcs'), null);
+  check('use up: all 10 of 10 is fine', takeOffRefusal(10, 10, 'pcs'), null);
+  // 12 of 10 would leave −2: refused, pointing at Count.
+  check('use up: 12 of 10 is refused', takeOffRefusal(12, 10, 'pcs'), 'Only 10 pcs on the shelf. If there are really more, Count it first.');
+  check('use up: in kg as the shelf reads', takeOffRefusal(5000, 4200, 'g'), 'Only 4.2 kg on the shelf. If there are really more, Count it first.');
+  check('use up: nothing left', takeOffRefusal(1, 0, 'pcs'), 'The app thinks there are none left. If there are, Count them first.');
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);

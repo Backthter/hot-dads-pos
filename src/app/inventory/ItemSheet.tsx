@@ -216,9 +216,10 @@ export function UseUpPanel({
   const [reason, setReason] = useState<'waste' | 'correction'>('waste');
   const value = quantityFrom(amount, item.unit, item.portion) ?? 0;
   const after = item.quantity - value;
+  const refusal = takeOffRefusal(value, item.quantity, item.unit);
 
   const commit = () => {
-    if (value <= 0) return;
+    if (value <= 0 || refusal) return;
     onTakeOff(value, reason);
     setAmount('');
   };
@@ -247,6 +248,11 @@ export function UseUpPanel({
       <p className="text-[var(--app-text-muted)] text-[12px] -mt-[6px]">
         {reason === 'waste' ? 'Thrown away. Counted as a loss.' : 'The app had it wrong — a miscount or a typo.'}
       </p>
+      {refusal && (
+        <p className="text-[13px] font-semibold -mt-[6px]" style={{ color: DANGER }} data-use-up-refusal>
+          {refusal}
+        </p>
+      )}
 
       <div className="flex items-center gap-[10px] pt-[14px] border-t border-[var(--app-border)]">
         <span className="text-[var(--app-text-muted)] text-[12px]">{formatQuantityLabel(item.quantity, item.unit)}</span>
@@ -254,12 +260,28 @@ export function UseUpPanel({
         <span className="text-[13px] font-semibold" style={{ color: value > 0 ? DANGER : 'var(--app-text-muted)' }}>
           {formatQuantityLabel(after, item.unit)}
         </span>
-        <PrimaryButton onClick={commit} disabled={value <= 0} tone={DANGER} className="ml-auto !px-[28px]">
+        <PrimaryButton onClick={commit} disabled={value <= 0 || Boolean(refusal)} tone={DANGER} className="ml-auto !px-[28px]">
           Take off
         </PrimaryButton>
       </div>
     </div>
   );
+}
+
+/**
+ * Why Use up will not take this much, or null when it will.
+ *
+ * More than the app thinks is on the shelf cannot be thrown away: writing off
+ * 12 buns when it thinks there are 10 left the shelf at −2, which reads later
+ * as a miscount rather than as the typo it was. If there really are 12, the
+ * app's number is wrong, and that is a count — so the refusal says so.
+ * (`OPEN.md`, *Use up … can take an item below zero*, closed in Phase 2.)
+ */
+export function takeOffRefusal(amount: number, onHand: number, unit: string): string | null {
+  if (amount <= onHand + 1e-9) return null;
+  return onHand <= 0
+    ? 'The app thinks there are none left. If there are, Count them first.'
+    : `Only ${formatQuantityLabel(onHand, unit)} on the shelf. If there are really more, Count it first.`;
 }
 
 /* ------------------------------------------------------------------- count */
