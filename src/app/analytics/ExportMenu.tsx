@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { invoke } from '@tauri-apps/api/core';
-import { Check, ChevronDown, Download, FileSpreadsheet, FolderOpen } from 'lucide-react';
+import { Check, ChevronDown, Download, FileSpreadsheet, FolderOpen, Lock } from 'lucide-react';
 import {
   Button, DANGER, HINT, Popover, PopoverNote, SUCCESS as GOOD, Tooltip,
   DURATION, ELEVATION, alpha, useSection,
 } from '../ui';
-import { buildDataWorkbook, buildSummaryWorkbook, exportFileName } from './workbook';
+import {
+  buildDataWorkbook, buildSalesReportWorkbook, buildSummaryWorkbook, exportFileName,
+} from './workbook';
 import { resolveRange } from './metrics';
+import { EXPORT_LOCK, afterExportPin, resolveLock } from './tabs/model';
+import type { SalesReportInput } from './salesReport';
 import type {
   Category, CostEntry, InventorySnapshot, MenuItem, MenuItemStockAssignment, Order, OversellEvent,
   StockItem, StockMovement, TradingEvent, TradingSession,
@@ -20,10 +24,17 @@ import type {
  * one click, and it sat furthest from the numbers people actually want to take
  * away with them. It now lives beside them.
  *
- * The export ignores whatever scope the screen is showing and always writes
- * everything. A workbook is opened weeks later, by which point nobody
- * remembers which filter was on when it was made — and a spreadsheet silently
- * missing half the year is worse than a large one.
+ * The two record workbooks ignore whatever scope the screen is showing and
+ * always write everything. A workbook is opened weeks later, by which point
+ * nobody remembers which filter was on when it was made — and a spreadsheet
+ * silently missing half the year is worse than a large one.
+ *
+ * The Sales report (Phase 6) is the exception, on purpose: it is a report *of*
+ * the period on screen, and says which on its first sheet (`salesReport.ts`).
+ *
+ * Every workbook here carries money, so the menu is behind the revenue lock
+ * (ADR-042): locked, the button asks for the PIN, and cancelling the pad
+ * exports nothing.
  */
 export interface ExportMenuProps {
   orders: Order[];
@@ -38,6 +49,13 @@ export interface ExportMenuProps {
   events: TradingEvent[];
   costs: CostEntry[];
   taxEnabled: boolean;
+  /** The period on screen, for the Sales report. */
+  reportScope: SalesReportInput['scope'];
+  revenueLocked: boolean;
+  /** Whether the PIN pad is up — to tell a PIN given from a pad closed. */
+  pinPadOpen: boolean;
+  /** Raises the PIN pad. */
+  onUnlockRevenue: () => void;
 }
 
 export function ExportMenu(props: ExportMenuProps) {
@@ -50,7 +68,10 @@ export function ExportMenu(props: ExportMenuProps) {
     invoke<string>('export_folder').then(setFolder).catch(() => setFolder(''));
   }, []);
 
-  const run = async (which: 'both' | 'data' | 'summary') => {
+  const run = async (which: 'both' | 'data' | 'summary' | 'sales') => {
+    // The button only opens the menu once the PIN is in; this is the backstop
+    // should anything ever call `run` with the lock on.
+    if (resolveLock(EXPORT_LOCK, props.revenueLocked).hidden) return;
     setBusy(true);
     setError('');
     setWritten([]);
@@ -61,10 +82,25 @@ export function ExportMenu(props: ExportMenuProps) {
 
     try {
       const files: { name: string; bytes: Uint8Array }[] = [];
-      if (which !== 'summary') {
+      if (which === 'sales') {
+        files.push({
+          name: exportFileName('sales', generatedAt),
+          bytes: buildSalesReportWorkbook({
+            scope: props.reportScope,
+            menuItems: props.menuItems,
+            menuCategories: props.menuCategories,
+            stockItems: props.stockItems,
+            movements: props.movements,
+            sessions: props.sessions,
+            events: props.events,
+            generatedAt,
+          }),
+        });
+      }
+      if (which === 'both' || which === 'data') {
         files.push({ name: exportFileName('data', generatedAt), bytes: buildDataWorkbook(input) });
       }
-      if (which !== 'data') {
+      if (which === 'both' || which === 'summary') {
         files.push({ name: exportFileName('summary', generatedAt), bytes: buildSummaryWorkbook(input) });
       }
 
@@ -87,30 +123,28 @@ export function ExportMenu(props: ExportMenuProps) {
     <Popover
       label="Export"
       width={370}
+      maxHeight={600}
       trigger={({ open, toggle }) => (
-        <Tooltip label={HINT.exportData}>
-          <Button
-            variant="secondary"
-            onClick={toggle}
-            active={open}
-            iconOnlyBelowLg
-            aria-label="Export"
-            data-export-menu
-            icon={<Download size={18} />}
-            trailing={
-              <motion.span animate={{ rotate: open ? 180 : 0 }} className="flex">
-                <ChevronDown size={16} />
-              </motion.span>
-            }
-          >
-            Export
-          </Button>
-        </Tooltip>
+        <ExportTrigger
+          open={open}
+          toggle={toggle}
+          revenueLocked={props.revenueLocked}
+          pinPadOpen={props.pinPadOpen}
+          onUnlockRevenue={props.onUnlockRevenue}
+        />
       )}
     >
       <div className="flex flex-col gap-[8px]">
+              <Option
+                title="Sales report"
+                detail={`${props.reportScope.label}, as on screen — a sheet per ${props.reportScope.kind === 'range' ? 'month' : 'day'} with the orders down it and totals that are formulas, then by item, stock and costs. The one to keep in Excel.`}
+                onClick={() => run('sales')}
+                busy={busy}
+                testId="sales"
+              />
+
               <PopoverNote>
-                Two spreadsheets covering everything on record — {props.orders.length} orders,
+                Two more covering everything on record — {props.orders.length} orders,
                 {' '}{props.sessions.length} session{props.sessions.length === 1 ? '' : 's'} and
                 {' '}{props.costs.length} logged cost{props.costs.length === 1 ? '' : 's'}. Whatever
                 period the screen is showing, these always contain the lot.
@@ -185,6 +219,65 @@ export function ExportMenu(props: ExportMenuProps) {
               </AnimatePresence>
       </div>
     </Popover>
+  );
+}
+
+/**
+ * The Export button, which opens the menu — or, with revenue locked, raises the
+ * PIN pad and opens the menu once the PIN is given (ADR-042).
+ *
+ * The menu is not opened first and the PIN asked for from inside it: the menu
+ * sits above the pad (z-200 over z-130), so it would hide the pad it asked for.
+ */
+function ExportTrigger({
+  open, toggle, revenueLocked, pinPadOpen, onUnlockRevenue,
+}: {
+  open: boolean;
+  toggle: () => void;
+  revenueLocked: boolean;
+  pinPadOpen: boolean;
+  onUnlockRevenue: () => void;
+}) {
+  const locked = resolveLock(EXPORT_LOCK, revenueLocked).hidden;
+  const [waiting, setWaiting] = useState(false);
+  const padSeen = useRef(false);
+
+  useEffect(() => {
+    if (!waiting) return;
+    if (pinPadOpen) padSeen.current = true;
+    const next = afterExportPin(padSeen.current, pinPadOpen, revenueLocked);
+    if (next === 'wait') return;
+    setWaiting(false);
+    if (next === 'open' && !open) toggle();
+  }, [waiting, pinPadOpen, revenueLocked, open, toggle]);
+
+  const onClick = () => {
+    if (!locked) { toggle(); return; }
+    padSeen.current = false;
+    setWaiting(true);
+    onUnlockRevenue();
+  };
+
+  return (
+    <Tooltip label={locked ? 'Export needs the revenue PIN — every workbook has takings in it' : HINT.exportData}>
+      <Button
+        variant="secondary"
+        onClick={onClick}
+        active={open}
+        iconOnlyBelowLg
+        aria-label={locked ? 'Export (needs the PIN)' : 'Export'}
+        data-export-menu
+        data-export-locked={locked || undefined}
+        icon={locked ? <Lock size={18} /> : <Download size={18} />}
+        trailing={
+          <motion.span animate={{ rotate: open ? 180 : 0 }} className="flex">
+            <ChevronDown size={16} />
+          </motion.span>
+        }
+      >
+        Export
+      </Button>
+    </Tooltip>
   );
 }
 

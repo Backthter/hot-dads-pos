@@ -62,7 +62,8 @@ import { isOver, voidTargetRect } from './src/app/components/TicketActionMenu';
 import type { DataColumn } from './src/app/analytics/DataTable';
 import { resolveScope, type Scope } from './src/app/analytics/scope';
 import {
-  DEFAULT_TAB, TABS, lockFor, migrateTabId, resolveLock, type HistorySource,
+  DEFAULT_TAB, EXPORT_LOCK, TABS, afterExportPin, lockFor, migrateTabId, resolveLock,
+  type HistorySource,
 } from './src/app/analytics/tabs/model';
 import {
   categoryIndex, matchesSearch, parseSearch, searchHaystack, sessionIndex,
@@ -3286,6 +3287,22 @@ console.log('\nIdle cutoff');
   check('  summary: Net revenue is rupees', sumWs.B11?.z, RUPEE_FORMAT);
   check('  summary has no filter buttons', sumWs['!autofilter'], undefined);
   check('  costs: the amount column is rupees', fmt.Sheets['Costs'].F2?.z, RUPEE_FORMAT);
+}
+
+/* ------------------------------------------- Phase 6: the export and the lock (D4) */
+{
+  console.log('\nPhase 6 — Export is behind the revenue lock');
+  // Every workbook has takings in it, so locked hides the whole menu.
+  check('export: locked → the menu is hidden', resolveLock(EXPORT_LOCK, true).hidden, true);
+  check('  unlocked → it opens', resolveLock(EXPORT_LOCK, false).hidden, false);
+  // The render right after the tap: pad not up yet, still locked. That is
+  // not a cancel — the pad has not been seen.
+  check('  just tapped, pad not up yet → wait', afterExportPin(false, false, true), 'wait');
+  check('  pad up → wait', afterExportPin(true, true, true), 'wait');
+  check('  PIN given (unlocked, pad gone) → open the menu', afterExportPin(true, false, false), 'open');
+  // The regression: a closed pad read as permission — a workbook with
+  // revenue in it and no PIN.
+  check('  pad closed, still locked → cancel, nothing exported', afterExportPin(true, false, true), 'cancel');
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);

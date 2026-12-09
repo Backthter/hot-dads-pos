@@ -46,6 +46,7 @@ export function AnalyticsScreen({
       onDismissCostBasisNotice={() => settings.actions.setCostBasisNoticeDismissed(true)}
       taxEnabled={settings.state.taxEnabled}
       revenueLocked={settings.state.revenueLocked}
+      pinPadOpen={settings.state.showRevenuePin}
       onUnlockRevenue={() => settings.actions.setShowRevenuePin(true)}
       onOpenInventory={onOpenInventory}
     />
