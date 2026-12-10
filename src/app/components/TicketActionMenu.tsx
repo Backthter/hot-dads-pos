@@ -63,25 +63,25 @@ export interface ActionMeta {
 export const ACTION_META: Record<TicketAction, ActionMeta> = {
   completed: {
     action: 'completed',
-    direction: 'up',
+    direction: 'right',
     label: 'Completed',
-    hint: 'Swipe up',
+    hint: 'Swipe right',
     color: '#22c55e',
     glow: 'rgba(34,197,94,0.55)',
     onColor: '#052e16',
-    vector: { x: 0, y: -1 },
+    vector: { x: 1, y: 0 },
     short: 'Completed',
     icon: CheckCircle2,
   },
   grill: {
     action: 'grill',
-    direction: 'right',
+    direction: 'up',
     label: 'On the Grill',
-    hint: 'Swipe right',
+    hint: 'Swipe up',
     color: '#f79634',
     glow: 'rgba(247,150,52,0.55)',
     onColor: '#2b1400',
-    vector: { x: 1, y: 0 },
+    vector: { x: 0, y: -1 },
     short: 'Grill',
     icon: Flame,
   },
@@ -127,10 +127,16 @@ export const ACTION_META: Record<TicketAction, ActionMeta> = {
 
 const DIRECTIONS: Direction[] = ['up', 'right', 'down', 'left'];
 
-/** The action each direction performs on a ticket that is still preparing. */
+/**
+ * The action each direction performs on a ticket that is still preparing.
+ *
+ * Grill is at the top and Completed on the right (owner's direction, after
+ * Phase 7): putting a ticket on the grill is the move made most often, and up
+ * is the one a thumb finds without looking.
+ */
 const DEFAULT_DIRECTION_ACTION: Record<Direction, TicketAction> = {
-  up: 'completed',
-  right: 'grill',
+  up: 'grill',
+  right: 'completed',
   down: 'ready',
   left: 'edit',
 };
@@ -138,8 +144,8 @@ const DEFAULT_DIRECTION_ACTION: Record<Direction, TicketAction> = {
 /** The section a ticket is already in has nothing to offer, so that slot sends
  *  the ticket back to Preparing instead of sitting there greyed out. */
 const STATUS_SLOT: Record<string, Direction | undefined> = {
-  completed: 'up',
-  grill: 'right',
+  completed: 'right',
+  grill: 'up',
   ready: 'down',
   preparing: undefined,
 };
@@ -764,6 +770,13 @@ function TicketMenuOverlay({
         const caption = payload.labels?.[action] ?? (disabled && action === 'grill' ? 'Full' : meta.short);
         const tint = isDenied ? DENIED_COLOR : meta.color;
         const fg = isDenied ? '#fff' : isArmed ? meta.onColor : meta.color;
+        // A pill carries its words inside. Grill's can be long (*2 of 3 fit —
+        // put 2 on*, Phase 3) and Grill sits in a pill since it moved to the
+        // top, so the pill widens about its centre to fit them rather than
+        // wrapping or spilling: ~8.8 px a character at 12 px bold capitals with
+        // tracking, plus the icon, its gap and the padding.
+        const pillText = isDenied ? (payload.labels?.[action] ?? 'Full') : (payload.labels?.[action] ?? meta.label);
+        const w = isDisc ? pos.w : Math.max(pos.w, Math.ceil(pillText.length * 8.8) + 48);
 
         return (
           <motion.button
@@ -785,9 +798,9 @@ function TicketMenuOverlay({
             className="bloom absolute flex items-center justify-center gap-[8px] rounded-full select-none"
             style={{
               ...({ '--bloom': tint } as CSSProperties),
-              left: pos.x - pos.w / 2,
+              left: pos.x - w / 2,
               top: pos.y - pos.h / 2,
-              width: pos.w,
+              width: w,
               height: pos.h,
               cursor: disabled ? 'not-allowed' : 'pointer',
               border: `2px solid ${tint}`,
@@ -825,10 +838,10 @@ function TicketMenuOverlay({
               )}
               {!isDisc && (
                 <span
-                  className="font-['Segoe_UI',sans-serif] text-[12px] font-bold uppercase tracking-[0.7px]"
+                  className="font-['Segoe_UI',sans-serif] text-[12px] font-bold uppercase tracking-[0.7px] whitespace-nowrap"
                   style={{ color: fg }}
                 >
-                  {isDenied ? (payload.labels?.[action] ?? 'Full') : (payload.labels?.[action] ?? meta.label)}
+                  {pillText}
                 </span>
               )}
             </motion.span>

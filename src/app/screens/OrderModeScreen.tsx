@@ -8,7 +8,7 @@ import { DiscountField } from '../components/DiscountField';
 import { LowStockNotice, SoldOutPrompt } from '../components/StockNotices';
 import {
   Button, DANGER, DURATION, EASE, GLIDE, HINT, LIFT, SECTION_COLOR, SNAP, STATUS_COLOR,
-  SectionTheme, Tooltip, alpha, capitalizeFirst, useReducedMotion,
+  SectionTheme, Tooltip, WARNING, alpha, capitalizeFirst, useReducedMotion,
 } from '../ui';
 import { withDisplayNumbers } from '../lib/sessions';
 import { addOnsFor, describeTally, grillUsed, groupLines, lineKey, ticketTally } from '../lib/orders';
@@ -214,23 +214,21 @@ export function OrderModeScreen({
               {visibleMenuItems.map(item => {
                 const soldOut = Boolean(orders.actions.soldOutEstimate(item));
                 return (
-                  <div key={item.id} className="relative">
-                    <MenuTile
-                      name={item.name}
-                      soldOut={soldOut}
-                      onPress={() => orders.actions.addToCart(item)}
-                    />
-                    {/* A sibling of the tile, not inside it: tapping the `!`
-                        opens Recipes and does not ring the item up. */}
-                    {noRecipe.has(item.id) && (
+                  <MenuTile
+                    key={item.id}
+                    name={item.name}
+                    soldOut={soldOut}
+                    onPress={() => orders.actions.addToCart(item)}
+                    corner={noRecipe.has(item.id) ? (
                       <NoRecipeBadge
                         itemId={item.id}
                         itemName={item.name}
                         onOpen={onOpenRecipe}
+                        variant="corner"
                         className="absolute top-0 right-0"
                       />
-                    )}
-                  </div>
+                    ) : null}
+                  />
                 );
               })}
             </div>
@@ -597,24 +595,27 @@ const ORDER_ACCENT = SECTION_COLOR.order;
  * Pulled out of the render so it can hold its own hover state — the tiles are
  * the most-pressed control in the program and had no press feedback beyond a
  * border colour, which on a touchscreen means no feedback at all.
+ *
+ * `corner` is the *No recipe* tab. It is a sibling of the tile's button, not
+ * inside it — a tap on it opens Recipes and must not ring the item up — so the
+ * lift and the press live on a wrapper around both, and the tab moves with the
+ * tile as one piece instead of staying put while the tile rises under it.
  */
 const MenuTile = React.memo(function MenuTile({
-  name, soldOut, onPress,
-}: { name: string; soldOut: boolean; onPress: () => void }) {
+  name, soldOut, onPress, corner,
+}: { name: string; soldOut: boolean; onPress: () => void; corner?: React.ReactNode }) {
   const [hover, setHover] = useState(false);
   const reduced = useReducedMotion();
   const accent = soldOut ? DANGER : ORDER_ACCENT;
+  // An item with no recipe wears the warning's colour on its edge too, so the
+  // tab and the tile read as one thing. Sold out (red) and hover (teal) win.
+  const edge = soldOut ? DANGER : hover ? accent : corner ? alpha(WARNING, 0.7) : 'var(--app-order-border)';
 
   const tile = (
     <motion.button
       onClick={onPress}
       onHoverStart={() => setHover(true)}
       onHoverEnd={() => setHover(false)}
-      // Lift and bloom (Phase 7, D3–D4): the most-pressed control in the
-      // program, and every press of it commits a line to the cart.
-      whileHover={reduced ? undefined : LIFT.hover}
-      whileTap={reduced ? undefined : { ...LIFT.press, scale: 0.95 }}
-      transition={reduced ? { duration: 0 } : LIFT.out}
       data-menu-tile={name}
       data-sold-out={soldOut ? 'true' : 'false'}
       className="bloom relative w-full h-full rounded-[12px] flex items-center justify-center overflow-hidden shadow-sm"
@@ -623,7 +624,7 @@ const MenuTile = React.memo(function MenuTile({
         background: hover
           ? `linear-gradient(135deg, ${alpha(accent, 0.16)} 0%, ${alpha(accent, 0.05)} 100%), var(--app-order-card)`
           : 'var(--app-order-card)',
-        border: `1px solid ${soldOut ? DANGER : hover ? accent : 'var(--app-order-border)'}`,
+        border: `1px solid ${edge}`,
         boxShadow: hover ? `0 4px 14px -6px ${alpha(accent, 0.8)}` : undefined,
         transition: `background ${DURATION.fast}s, border-color ${DURATION.fast}s, box-shadow ${DURATION.fast}s`,
       }}
@@ -645,7 +646,18 @@ const MenuTile = React.memo(function MenuTile({
     </motion.button>
   );
 
-  return soldOut ? <Tooltip label={HINT.soldOut}>{tile}</Tooltip> : tile;
+  return (
+    // Lift and press (Phase 7, D4) for the tile and its tab together.
+    <motion.div
+      className="relative w-full h-full"
+      whileHover={reduced ? undefined : LIFT.hover}
+      whileTap={reduced ? undefined : { ...LIFT.press, scale: 0.95 }}
+      transition={reduced ? { duration: 0 } : LIFT.out}
+    >
+      {soldOut ? <Tooltip label={HINT.soldOut}>{tile}</Tooltip> : tile}
+      {corner}
+    </motion.div>
+  );
 });
 
 /** The two buttons that take the money. Deliberately the largest on the panel. */

@@ -274,7 +274,7 @@ export function NavTab({
 
 /** The container a section's tabs go in, so their spacing is not re-invented. */
 export function NavTabs({ children }: { children: ReactNode }) {
-  return <div className="flex items-center gap-[4px] mr-auto ml-[6px] min-w-0 overflow-x-auto">{children}</div>;
+  return <div className="flex items-center gap-[4px] mr-auto ml-[6px] min-w-0 overflow-x-auto overflow-y-hidden no-scrollbar">{children}</div>;
 }
 
 /**

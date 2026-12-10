@@ -416,15 +416,15 @@ Phase 5.
 
 ---
 
-## An item that genuinely needs no stock carries a `!` for ever
+## An item that genuinely needs no stock is flagged *No recipe* for ever
 
 **Found:** Phase 2 · **Take it:** when the owner meets one
 **Where:** `itemsWithoutRecipe` in `src/app/lib/inventory.ts`; the badge is
 `src/app/components/NoRecipeBadge.tsx`, shown in Settings and on Order Mode tiles.
 
 **What happens if it is not fixed:** a menu item that uses nothing from the
-shelf on purpose — a service charge, a donation, a tap-water cup — is badged
-`!` on the till and counted on the home tile for ever, and a badge that is
+shelf on purpose — a service charge, a donation, a tap-water cup — wears the
+*No recipe* tab on the till and is counted on the home tile for ever, and a badge that is
 always there stops being read. There is no way to say *this needs no recipe*.
 Left because the demo's only such item, Water, is meant to be flagged, and the
 fix (a per-item *no recipe needed* flag, which is schema) is more than the
