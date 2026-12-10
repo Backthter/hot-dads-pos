@@ -560,7 +560,15 @@ pub fn run() {
                 });
             }
 
-            // Migrate from old database location (resource dir) if it exists
+            // A machine's first database comes from `data/hotdads.db` beside the
+            // program, when it has none of its own yet. This began as moving
+            // the database out of the install folder (where it used to live)
+            // into the app data folder; it is now also how the shop's database
+            // ships: `src-tauri/data/hotdads.db` is a bundle resource
+            // (tauri.conf.json), so the installer puts it here and `tauri dev`
+            // copies it into the target folder. A machine that already has a
+            // database never reads it — `!db_path.exists()` is what keeps a
+            // reinstall or an update from overwriting a till's real data.
             let old_db_path = resource_dir.join("data").join("hotdads.db");
             if old_db_path.exists() && !db_path.exists() {
                 let _ = std::fs::copy(&old_db_path, &db_path);

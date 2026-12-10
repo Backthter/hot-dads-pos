@@ -17,3 +17,9 @@ cloudsync.dylib
 demo/*.db
 demo/*.db-wal
 demo/*.db-shm
+
+# The one database that is committed: the shop's own, shipped with the program
+# so that a fresh install or a fresh checkout starts with the menu, the stock
+# and the history rather than an empty till. It is read only on a machine that
+# has no database yet, and never written back here. See 00-ARCHITECTURE.md.
+!src-tauri/data/hotdads.db

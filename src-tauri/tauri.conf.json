@@ -30,7 +30,7 @@
     "icon": [
       "icon.ico"
     ],
-    "resources": [],
+    "resources": ["data/hotdads.db"],
     "windows": {
       "wix": {
         "language": "en-US",

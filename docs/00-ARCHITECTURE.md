@@ -43,6 +43,8 @@ src/
     SyncSettings.tsx    the sync panel in Settings
   print/printTicket.ts  receipt formatting
   styles/               CSS variables and fonts
+src-tauri/data/
+  hotdads.db            the shop's database, shipped as a seed (below)
 src-tauri/src/
   lib.rs                Tauri setup, commands, DB bootstrap
   sync.rs               the SCSP client and the table replication
@@ -61,6 +63,19 @@ opens **`hotdads-demo.db`**, never `hotdads.db`; that choice is made in
 `src/db/database.ts` and nowhere else, and the seed script refuses to write the
 real name. The demo is absent from a production bundle, which is checked by
 grepping `dist/`.
+
+**The shop's database ships with the program.** The live database is
+`hotdads.db` in the app data folder (`%APPDATA%\com.hotdads.pos` on Windows),
+never in the repository. A copy of it is committed at
+`src-tauri/data/hotdads.db` and listed as a bundle resource in
+`tauri.conf.json`, so the installer puts it in a `data` folder beside the
+program and `tauri dev` copies it next to the dev build. On a machine with **no
+database yet**, `lib.rs` copies it into the app data folder on first launch;
+a machine that already has one never reads it, so installing an update over a
+working till cannot overwrite that till's data. To refresh the shipped copy,
+close the program (closing writes everything into the main file) and copy the
+app data folder's `hotdads.db` over `src-tauri/data/hotdads.db`. It holds real
+sales and the sign-in in plain text — see `OPEN.md`.
 
 ---
 

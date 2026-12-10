@@ -29,6 +29,23 @@ Ordered by what happens if nobody fixes it.
 
 ---
 
+## The shipped database carries the sign-in and the money PIN in plain text
+
+**Found:** after Phase 7, when the shop's database was committed to ship with
+the program · **Take it:** before the repository or an installer goes to anyone
+outside the shop
+**Where:** `login_username`, `login_password` and `revenue_pin` in `app_state`,
+read and written by `src/app/state/useSettings.ts`; the shipped copy is
+`src-tauri/data/hotdads.db`.
+
+**What happens if it is not fixed:** anyone with a copy of the source or the
+installer can read the till's username, password and money PIN straight out of
+the file, along with every sale and cost in it. It was always so on the till's
+own disk; shipping the file widens it to everyone who gets a copy. The
+repository is meant to be private for this reason. The fix is to store a hash
+of the password and the PIN rather than the values, which touches sign-in, the
+PIN pad and the settings that change them.
+
 ## The nav slot is outside the revenue lock
 
 **Found:** 1C-i (the export), 1C-ii-b (the slot) · **Narrowed:** Phase 6, ADR-042
