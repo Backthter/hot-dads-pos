@@ -410,7 +410,10 @@ function CategoryPanel({
   };
 
   return (
-    <Panel padded={false} className="p-[16px]">
+    // The panel's own padding, like every other panel on the page. This was
+    // `padded={false}` with a `p-[16px]` class, and Panel's inline `padding: 0`
+    // beats any class, so the item cards ran into the panel's edges.
+    <Panel>
       <div className="flex items-center gap-[8px] pb-[11px] mb-[12px] border-b" style={{ borderColor: theme.line }}>
         <input
           value={category.name}
