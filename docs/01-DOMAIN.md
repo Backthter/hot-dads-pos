@@ -391,9 +391,10 @@ count item has no portion; a piece is its own.
 
 **No recipe (Phase 2).** `itemsWithoutRecipe` — a menu item that is not a deal
 and has nothing assigned. It sells without touching the shelf and cannot be
-costed. One list behind four surfaces: the Recipes badge, the `!` in Settings
-and on the Take order item tile (both open Recipes on the item), and the Inventory
-home tile's *N menu items have no recipe*. Add-ons are on it when they have no
+costed. One list behind four surfaces: the Recipes badge, the *No recipe*
+warning in Settings (a chip in the item's row) and on the Take order item tile (a
+tab that is the tile's top-right corner — both open Recipes on the item), and
+the Inventory home tile's *N menu items have no recipe*. Add-ons are on it when they have no
 recipe; deals never are.
 
 `costPerUnit` is the cost of one base unit, maintained two ways on purpose. It
