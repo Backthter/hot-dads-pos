@@ -124,6 +124,12 @@ input, textarea, [contenteditable] {
   background: rgba(0, 0, 0, 0.22);
 }
 
+/* Scrolls when it has to, with no bar drawn. For the nav tabs, which only
+   overflow on a narrow window and where a scrollbar across the bar reads as
+   broken. */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
 /* Display scale.
 
    The whole interface is zoomed by `--ui-scale`, so every control, label and
@@ -217,29 +223,40 @@ html.look-darker:not(.light) {
 
    `isolation` gives the control its own stacking context, so the glow (z -1)
    paints above the control's own background and the page behind it, and below
-   its label. Both looks: bloom is behaviour, not palette (D5). */
+   its label. Both looks: bloom is behaviour, not palette (D5).
+
+   The glow never reaches outside the control's own box as *layout*. The first
+   version did — a pseudo-element 40% taller and 20% wider than the control —
+   and anything a box sticks out by counts as scrollable content to its
+   container: the nav tabs grew a horizontal scrollbar, and so would any panel
+   with a glowing button near its edge. So the pseudo-element is exactly the
+   control's box, and what spills beneath it is a box-shadow, which a browser
+   paints but never scrolls to. Its movement is scale only, for the same
+   reason: a translate would push the box out of its container. The radial
+   gradient inside is what still shows on a control that clips its overflow
+   (the menu tiles). */
 .bloom { isolation: isolate; }
 .bloom::before {
   content: '';
   position: absolute;
-  inset: -40% -20%;
+  inset: 0;
   border-radius: inherit;
   background: radial-gradient(
     60% 120% at 50% 100%,
     color-mix(in oklch, var(--bloom, var(--sec, #fe9a00)) 34%, transparent) 0%,
     transparent 70%
   );
+  box-shadow: 0 10px 26px -6px color-mix(in oklch, var(--bloom, var(--sec, #fe9a00)) 55%, transparent);
   opacity: 0;
-  filter: blur(14px);
-  transform: translateY(6px) scale(0.9);
+  transform: scale(0.9);
   transition: opacity 180ms ease, transform 220ms cubic-bezier(.2, .8, .25, 1);
   pointer-events: none;
   z-index: -1;
 }
-.bloom:hover::before { opacity: .55; transform: translateY(0) scale(1); }
+.bloom:hover::before { opacity: .55; transform: scale(1); }
 /* A ticket action target is "pressed" while a drag is held over it. */
 .bloom:active::before,
-.bloom[data-armed='true']::before { opacity: .85; transform: translateY(2px) scale(.97); }
+.bloom[data-armed='true']::before { opacity: .85; transform: scale(.97); }
 .bloom:disabled::before { opacity: 0; }
 /* Reduced motion: the glow still lights; it just does not move (D4). */
 @media (prefers-reduced-motion: reduce) {
