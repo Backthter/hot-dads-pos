@@ -22,6 +22,8 @@ overwrites, and says at the top what changed and why.
 | `PHASE-1C.md` | The current phase, revised after 1C-i. Absorbs what was planned as 1D, and inserts 1C-ii after finding the event model could not represent a single-day market. |
 | `PHASE-1-REVIEW.md` | A review of Phase 1 against the tree at `2f8fd9f` (findings R1–R7), revised on the owner's direction: easier void and burger/item tally kept, add-ons added, the stock-control tiers withdrawn. |
 | `V1-REMAINING-PROMPT.md` | **The one execution prompt for everything left in V1** — 1C-iv, 1F, 1G, 1E and Phases 2–7, old plans and new combined, every decision settled. Resumable: each session starts at the first phase not done. Where it disagrees with any plan above, it wins. |
+| `PHASE-8-STANDBY-PHONE.md` | The standby phone: an Android build that mirrors the till over a local hotspot (A), and takes over and hands back when the laptop dies (B). Written after a service lost to a flat laptop. Diverges from V2 Phase D's PWA for the personal build. |
+| `PHASE-8-PROMPT.md` | **The execution prompt for Phase 8** (8A mirror, 8B take over / hand back). Resumable. Where it disagrees with the plan above, it wins. |
 | `PLANNING-CONTINUITY.md` | How this project survives its planner being replaced. The reason `ROADMAP.md`, `OPEN.md` and `PLANNING-BRIEF.md` exist. |
 
 ## Known divergences
