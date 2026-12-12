@@ -38,6 +38,13 @@
             </intent-filter>
         </activity>
 
+        <!-- The optional background link (Phase 8): keeps the process, and so
+             the Rust link, alive with the screen off. See StandbyService.kt. -->
+        <service
+            android:name=".StandbyService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
         <provider
           android:name="androidx.core.content.FileProvider"
           android:authorities="${applicationId}.fileprovider"
