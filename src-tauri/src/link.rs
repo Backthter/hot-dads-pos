@@ -492,7 +492,9 @@ async fn read_frame_within(r: &mut OwnedReadHalf, limit: Duration) -> Result<Val
 /// timer fires first.
 fn spawn_reader(mut r: OwnedReadHalf) -> mpsc::Receiver<Value> {
     let (tx, rx) = mpsc::channel(8);
-    tauri::async_runtime::spawn(async move {
+    // Plain tokio inside a session: sessions only ever run on a runtime
+    // already (Tauri's, or a test's), and this keeps them free of Tauri.
+    tokio::spawn(async move {
         while let Ok(frame) = read_frame(&mut r).await {
             if tx.send(frame).await.is_err() {
                 break;
@@ -616,6 +618,36 @@ fn emit_status(app: &AppHandle) {
     let _ = app.emit("link://status", status);
 }
 
+/// Where a session's news goes: to the front end in the app, and nowhere in
+/// the loopback tests, which run two sessions with no window at all.
+///
+/// A closure rather than an `AppHandle`, so a test that runs a session never
+/// links the window code — on Windows that pulls in a system DLL entry point
+/// a test binary has no manifest for, and the test exe will not even start.
+type Emit = Arc<dyn Fn(&'static str, Value) + Send + Sync>;
+
+#[derive(Clone)]
+struct Events(Option<Emit>);
+
+impl Events {
+    fn for_app(app: &AppHandle) -> Self {
+        let app = app.clone();
+        Events(Some(Arc::new(move |name, payload| {
+            let _ = app.emit(name, payload);
+        })))
+    }
+    fn status(&self, st: &LinkState) {
+        if let Some(emit) = &self.0 {
+            emit("link://status", serde_json::to_value(st.status()).unwrap_or(Value::Null));
+        }
+    }
+    fn applied(&self, payload: Value) {
+        if let Some(emit) = &self.0 {
+            emit("link://snapshot-applied", payload);
+        }
+    }
+}
+
 async fn status_ticker(app: AppHandle) {
     loop {
         emit_status(&app);
@@ -729,19 +761,19 @@ async fn till_listener(app: AppHandle) {
     loop {
         let Ok((stream, from)) = listener.accept().await else { continue };
         let _ = stream.set_nodelay(true);
-        let a = app.clone();
+        let st = state(&app).inner().clone();
+        let ev = Events::for_app(&app);
         tauri::async_runtime::spawn(async move {
-            if let Err(e) = till_session(&a, stream, from).await {
-                state(&a).set_error(e);
+            if let Err(e) = till_session(st.clone(), ev.clone(), stream, from).await {
+                st.set_error(e);
             }
-            emit_status(&a);
+            ev.status(&st);
         });
     }
 }
 
 /// One connection to the till: a pairing attempt, or a standby's session.
-async fn till_session(app: &AppHandle, stream: TcpStream, from: SocketAddr) -> Result<(), String> {
-    let st = state(app).inner().clone();
+async fn till_session(st: Arc<LinkState>, ev: Events, stream: TcpStream, from: SocketAddr) -> Result<(), String> {
     let (mut r, mut w) = stream.into_split();
     let first = read_frame_within(&mut r, Duration::from_secs(5)).await?;
     let rec = st.record()?;
@@ -791,8 +823,8 @@ async fn till_session(app: &AppHandle, stream: TcpStream, from: SocketAddr) -> R
         live.acked_hash = None;
         live.last_error = None;
     }
-    emit_status(app);
-    let result = till_stream(app, &st, my_gen, r, &mut w).await;
+    ev.status(&st);
+    let result = till_stream(&ev, &st, my_gen, r, &mut w).await;
     if st.generation.load(Ordering::SeqCst) == my_gen {
         st.live.lock().unwrap().connected = false;
     }
@@ -802,7 +834,7 @@ async fn till_session(app: &AppHandle, stream: TcpStream, from: SocketAddr) -> R
 /// The till's side of a running session: a full snapshot at once, another
 /// after every change, heartbeats both ways.
 async fn till_stream(
-    app: &AppHandle,
+    ev: &Events,
     st: &Arc<LinkState>,
     my_gen: u64,
     r: OwnedReadHalf,
@@ -864,7 +896,7 @@ async fn till_stream(
                 if pending.map_or(false, |t| t.elapsed() >= SNAPSHOT_SETTLE) {
                     pending = None;
                     send_snapshot(st, w).await?;
-                    emit_status(app);
+                    ev.status(st);
                 }
             }
         }
@@ -874,7 +906,7 @@ async fn till_stream(
 async fn send_snapshot(st: &Arc<LinkState>, w: &mut OwnedWriteHalf) -> Result<(), String> {
     let db = st.data_db();
     let rec = st.record()?;
-    let (tables, hash) = tauri::async_runtime::spawn_blocking(move || read_snapshot(&db))
+    let (tables, hash) = tokio::task::spawn_blocking(move || read_snapshot(&db))
         .await
         .map_err(|e| e.to_string())??;
     let frame = json!({"t": "snapshot", "epoch": rec.epoch, "hash": hash, "tables": tables});
@@ -943,6 +975,7 @@ async fn till_pair(
 /// rejoining the WiFi all catch up with no button.
 async fn standby_connector(app: AppHandle) {
     let st = state(&app).inner().clone();
+    let ev = Events::for_app(&app);
     loop {
         tokio::select! {
             _ = st.wake.notified() => {}
@@ -961,7 +994,7 @@ async fn standby_connector(app: AppHandle) {
         };
         let Some(addr) = target else { continue };
         let my_gen = st.generation.load(Ordering::SeqCst);
-        match standby_session(&app, &st, &rec, addr, my_gen).await {
+        match standby_session(&ev, &st, &rec, addr, my_gen).await {
             Ok(()) => {}
             Err(e) => st.set_error(e),
         }
@@ -971,7 +1004,7 @@ async fn standby_connector(app: AppHandle) {
 }
 
 async fn standby_session(
-    app: &AppHandle,
+    ev: &Events,
     st: &Arc<LinkState>,
     rec: &LinkRecord,
     addr: SocketAddr,
@@ -1012,7 +1045,7 @@ async fn standby_session(
         live.connected = true;
         live.last_error = None;
     }
-    emit_status(app);
+    ev.status(st);
 
     let mut rx = spawn_reader(r);
     let mut heard_at = Instant::now();
@@ -1025,7 +1058,7 @@ async fn standby_session(
                 match kind(&frame) {
                     "snapshot" => {
                         let hash = field(&frame, "hash").to_string();
-                        if receive_snapshot(app, st, frame).await? {
+                        if receive_snapshot(ev, st, frame).await? {
                             write_frame(&mut w, &json!({"t": "ack", "hash": hash})).await?;
                         }
                     }
@@ -1063,7 +1096,7 @@ async fn standby_session(
 }
 
 /// Applies a snapshot, unless its epoch is behind ours. True when applied.
-async fn receive_snapshot(app: &AppHandle, st: &Arc<LinkState>, frame: Value) -> Result<bool, String> {
+async fn receive_snapshot(ev: &Events, st: &Arc<LinkState>, frame: Value) -> Result<bool, String> {
     let epoch = frame.get("epoch").and_then(Value::as_i64).unwrap_or(0);
     let rec = st.record()?;
     if epoch < rec.epoch {
@@ -1076,7 +1109,7 @@ async fn receive_snapshot(app: &AppHandle, st: &Arc<LinkState>, frame: Value) ->
     let tables: Vec<SnapshotTable> = serde_json::from_value(frame.get("tables").cloned().unwrap_or(Value::Null))
         .map_err(|e| format!("The snapshot could not be read: {e}"))?;
     let db = st.data_db();
-    let rows = tauri::async_runtime::spawn_blocking(move || apply_snapshot(&db, &tables))
+    let rows = tokio::task::spawn_blocking(move || apply_snapshot(&db, &tables))
         .await
         .map_err(|e| e.to_string())??;
     if epoch > rec.epoch {
@@ -1091,8 +1124,8 @@ async fn receive_snapshot(app: &AppHandle, st: &Arc<LinkState>, frame: Value) ->
         live.last_snapshot_at = Some(now);
         live.last_ack_at = Some(now);
     }
-    let _ = app.emit("link://snapshot-applied", json!({"hash": hash, "rows": rows}));
-    emit_status(app);
+    ev.applied(json!({"hash": hash, "rows": rows}));
+    ev.status(st);
     Ok(true)
 }
 
@@ -1460,6 +1493,144 @@ mod tests {
         ensure_device_link(&conn, true).unwrap();
         assert_eq!(read_record(&conn).unwrap().device_id, id);
         assert_eq!(read_record(&conn).unwrap().role, Role::Till);
+    }
+
+    /* ---- the whole link over loopback: pair, handshake, snapshot, ack ---- */
+
+    fn rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+    }
+
+    /// A device for the loopback test: a real schema (lib.rs's own
+    /// migrations), its `device_link` row, and a `LinkState` over it.
+    fn device(dir: &tempdir::Dir, name: &str, mobile: bool) -> Arc<LinkState> {
+        let db = dir.path.join(format!("{name}.db"));
+        crate::run_migrations(&db);
+        ensure_device_link(&Connection::open(&db).unwrap(), mobile).unwrap();
+        Arc::new(LinkState::new(db, mobile))
+    }
+
+    fn order_count(st: &LinkState, id: &str) -> i64 {
+        Connection::open(st.data_db()).unwrap()
+            .query_row("SELECT COUNT(*) FROM orders WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    fn add_order(st: &LinkState, id: &str, number: &str) {
+        Connection::open(st.data_db()).unwrap().execute(
+            "INSERT INTO orders (id, order_number, customer_name, status, total, timestamp) VALUES (?1, ?2, 'Sam', 'preparing', 950, 1)",
+            [id, number],
+        ).unwrap();
+    }
+
+    async fn eventually(what: &str, mut ok: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !ok() {
+            assert!(start.elapsed() < Duration::from_secs(8), "timed out waiting for: {what}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Worked by hand, end to end on 127.0.0.1, with no window:
+    /// - a wrong code is refused and pairs nothing; the right one pairs both
+    ///   sides with the same secret
+    /// - a stranger that never paired is refused at hello
+    /// - on connect the standby receives the till's order without asking,
+    ///   holds data where it held none, and the till sees the ack
+    /// - an order saved on the till afterwards reaches the standby within 2 s
+    #[test]
+    fn the_link_end_to_end_over_loopback() {
+        let dir = tempdir::Dir::new();
+        let till = device(&dir, "till", false);
+        let phone = device(&dir, "phone", true);
+        let stranger = device(&dir, "stranger", true);
+        add_order(&till, "o-1", "01");
+        Connection::open(till.data_db()).unwrap()
+            .execute("INSERT INTO app_state (key, value) VALUES ('db_version', '6')", []).unwrap();
+        assert!(!has_data(&phone.data_db()), "a fresh phone holds nothing");
+
+        rt().block_on(async {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let t = till.clone();
+            tokio::spawn(async move {
+                loop {
+                    let Ok((stream, from)) = listener.accept().await else { break };
+                    let t = t.clone();
+                    tokio::spawn(async move {
+                        let _ = till_session(t, Events(None), stream, from).await;
+                    });
+                }
+            });
+
+            // Pairing: closed, then a wrong code, then the right one.
+            phone.live.lock().unwrap().tills.insert("till".into(), (addr, "Laptop".into(), now_ms()));
+            let closed = standby_pair(&phone, "123456").await.unwrap_err();
+            assert!(closed.contains("not open"), "{closed}");
+            till.live.lock().unwrap().pairing =
+                Some(Pairing { code: "123456".into(), expires_at: now_ms() + 60_000, failures: 0 });
+            let wrong = standby_pair(&phone, "654321").await.unwrap_err();
+            assert!(wrong.contains("not right"), "{wrong}");
+            assert!(!phone.record().unwrap().paired() && !till.record().unwrap().paired());
+            standby_pair(&phone, "123456").await.unwrap();
+            let (t, p) = (till.record().unwrap(), phone.record().unwrap());
+            assert!(t.paired() && p.paired());
+            assert_eq!(t.peer_secret, p.peer_secret);
+            assert_eq!(t.peer_id.as_deref(), Some(p.device_id.as_str()));
+            assert_eq!(p.peer_id.as_deref(), Some(t.device_id.as_str()));
+            assert!(till.live.lock().unwrap().pairing.is_none(), "the window closes once used");
+
+            // A stranger on the same network is refused at hello.
+            stranger.open_device().unwrap().execute(
+                "UPDATE device_link SET peer_id = ?1, peer_secret = 'guess' WHERE id = 1", [&t.device_id],
+            ).unwrap();
+            let srec = stranger.record().unwrap();
+            let refused = standby_session(&Events(None), &stranger, &srec, addr, 0).await.unwrap_err();
+            assert!(refused.contains("refused"), "{refused}");
+            assert!(!has_data(&stranger.data_db()), "a stranger receives nothing");
+
+            // The paired phone connects and is sent everything at once.
+            let ph = phone.clone();
+            let prec = phone.record().unwrap();
+            tokio::spawn(async move {
+                let g = ph.generation.load(Ordering::SeqCst);
+                let _ = standby_session(&Events(None), &ph, &prec, addr, g).await;
+            });
+            eventually("the first snapshot", || order_count(&phone, "o-1") == 1).await;
+            assert!(has_data(&phone.data_db()));
+            eventually("the till to see the ack", || {
+                let l = till.live.lock().unwrap();
+                l.acked_hash.is_some() && l.acked_hash == l.snapshot_hash
+            }).await;
+            assert!(till.live.lock().unwrap().connected);
+
+            // A later order reaches the phone within 2 s, with nobody asking.
+            let saved = Instant::now();
+            add_order(&till, "o-2", "02");
+            eventually("the second order", || order_count(&phone, "o-2") == 1).await;
+            assert!(saved.elapsed() < Duration::from_secs(2), "took {:?}", saved.elapsed());
+        });
+    }
+
+    /// The till's snapshot is refused when its epoch is behind the standby's:
+    /// that till is from before a take over, and applying it would roll the
+    /// shop back. The wrong answer is the old order appearing on the phone.
+    #[test]
+    fn a_snapshot_from_an_older_epoch_is_refused() {
+        let dir = tempdir::Dir::new();
+        let till = device(&dir, "till", false);
+        let phone = device(&dir, "phone", true);
+        add_order(&till, "o-old", "07");
+        phone.open_device().unwrap().execute("UPDATE device_link SET epoch = 2 WHERE id = 1", []).unwrap();
+        let (tables, hash) = read_snapshot(&till.data_db()).unwrap();
+        let frame = json!({"t": "snapshot", "epoch": 1, "hash": hash, "tables": tables});
+        let applied = rt().block_on(receive_snapshot(&Events(None), &phone, frame)).unwrap();
+        assert!(!applied);
+        assert_eq!(order_count(&phone, "o-old"), 0);
+        // The same snapshot at the standby's own epoch is applied.
+        let (tables, hash) = read_snapshot(&till.data_db()).unwrap();
+        let frame = json!({"t": "snapshot", "epoch": 2, "hash": hash, "tables": tables});
+        assert!(rt().block_on(receive_snapshot(&Events(None), &phone, frame)).unwrap());
+        assert_eq!(order_count(&phone, "o-old"), 1);
     }
 
     // ---- 8B's cases, in shape only. Un-ignore and finish them in 8B. ----
