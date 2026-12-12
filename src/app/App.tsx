@@ -30,9 +30,17 @@ import {
 } from './state/initial';
 import type { WipeScope } from './components/WipeDataPanel';
 import {
-  loadAllData, saveAllData, clearAllData, clearTransactionalData,
+  loadAllData, saveAllData, clearAllData, clearTransactionalData, setPersistenceReadOnly,
 } from '../db/persistence';
 import type { PersistedData } from '../db/persistence';
+import { DB_FILE } from '../db/database';
+import {
+  getLinkState, onSnapshotApplied, setLinkDataDb, type LinkStateView,
+} from '../db/link-client';
+import { detectPlatform } from './lib/platform';
+import { LinkProvider, useLink } from './state/useLink';
+import { BatteryBanner } from './components/StandbyIndicators';
+import { PhoneApp } from './phone/PhoneApp';
 
 /**
  * Composition.
@@ -53,7 +61,14 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
 
   const [dataLoaded, setDataLoaded] = useState(false);
 
-  const core = useDataCore(INITIAL_SNAPSHOT);
+  // Phase 8. A standby (the phone, normally) only ever reads: no saves, no
+  // undo, and its state is replaced wholesale whenever the till's snapshot
+  // lands. The laptop, paired or not, is the till exactly as before.
+  const link = useLink();
+  const standby = link.standby;
+  const mobile = link.view?.isMobile ?? false;
+
+  const core = useDataCore(INITIAL_SNAPSHOT, standby);
 
   const settings = useSettings(currentView);
   const menu = useMenu(core, {
@@ -107,61 +122,96 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
     costEntries: sessions.state.costEntries,
   };
 
-  useDataPersistence(core, snapshot, dataLoaded);
-  useSettingsPersistence(settings, dataLoaded);
-  const shell = useDesktopShell(core, dataLoaded);
+  useDataPersistence(core, snapshot, dataLoaded, standby);
+  useSettingsPersistence(settings, dataLoaded && !standby);
+  // Cloud sync and the close dialog are the laptop's. The phone has neither
+  // command compiled in.
+  const shell = useDesktopShell(core, dataLoaded && !mobile);
 
   /* -------------------------------------------------------------- startup */
+
+  /**
+   * Reads everything from the database into state.
+   *
+   * At startup, and on a standby every time a snapshot lands: the snapshot is
+   * applied in Rust in one transaction, and then the front end replaces its
+   * state wholesale from `loadAllData`, the same read as startup. No merging,
+   * so there is nothing for a standby's screen to get subtly wrong.
+   *
+   * An empty database is seeded with the starter menu on the till, as before.
+   * A standby is never seeded: it has no data until the till sends some, and
+   * it opens on the pairing screen until then.
+   */
+  const reload = useCallback(async (seedIfEmpty: boolean) => {
+    // `demoFallback` is a no-op unless this is a demo build, and even
+    // then only fires when the database had nothing — which in practice
+    // means the browser, where there is no SQLite to talk to at all.
+    const saved = (await loadAllData()) ?? (await demoFallback());
+    if (saved) {
+      menu.actions.hydrate({
+        menuItems: saved.menuItems,
+        // Adopts or creates the deals category if this menu predates it, so
+        // an existing shop keeps working without anyone having to notice.
+        categories: ensureSystemCategories(saved.categories, saved.menuItems),
+        stockAssignments: saved.stockAssignments,
+      });
+      orders.actions.hydrate({
+        orders: saved.orders,
+        parkedSessions: saved.parkedSessions,
+        orderCounter: saved.orderCounter,
+      });
+      stock.actions.hydrate({
+        stockItems: saved.stockItems,
+        stockMovements: saved.stockMovements ?? [],
+        inventorySnapshots: saved.inventorySnapshots ?? [],
+        oversellEvents: saved.oversellEvents ?? [],
+      });
+      sessions.actions.hydrate({
+        tradingSessions: saved.tradingSessions ?? [],
+        tradingEvents: saved.tradingEvents ?? [],
+        costEntries: saved.costEntries ?? [],
+      });
+    } else if (seedIfEmpty) {
+      try {
+        await saveAllData(core.snapshot.current);
+      } catch (e) {
+        console.error('Failed to seed initial data:', e);
+      }
+    }
+
+    await settings.actions.hydrate();
+    // The hydrate actions are stable; this is a bootstrap and a reload, not a
+    // subscription.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     (async () => {
       try {
-        // `demoFallback` is a no-op unless this is a demo build, and even
-        // then only fires when the database had nothing — which in practice
-        // means the browser, where there is no SQLite to talk to at all.
-        const saved = (await loadAllData()) ?? (await demoFallback());
-        if (saved) {
-          menu.actions.hydrate({
-            menuItems: saved.menuItems,
-            // Adopts or creates the deals category if this menu predates it, so
-            // an existing shop keeps working without anyone having to notice.
-            categories: ensureSystemCategories(saved.categories, saved.menuItems),
-            stockAssignments: saved.stockAssignments,
-          });
-          orders.actions.hydrate({
-            orders: saved.orders,
-            parkedSessions: saved.parkedSessions,
-            orderCounter: saved.orderCounter,
-          });
-          stock.actions.hydrate({
-            stockItems: saved.stockItems,
-            stockMovements: saved.stockMovements ?? [],
-            inventorySnapshots: saved.inventorySnapshots ?? [],
-            oversellEvents: saved.oversellEvents ?? [],
-          });
-          sessions.actions.hydrate({
-            tradingSessions: saved.tradingSessions ?? [],
-            tradingEvents: saved.tradingEvents ?? [],
-            costEntries: saved.costEntries ?? [],
-          });
-        } else {
-          try {
-            await saveAllData(core.snapshot.current);
-          } catch (e) {
-            console.error('Failed to seed initial data:', e);
-          }
-        }
-
-        await settings.actions.hydrate();
+        await reload(!standby);
       } catch (e) {
         console.error('Persistence unavailable, running in-memory:', e);
       }
       setDataLoaded(true);
     })();
-    // Runs once. The hydrate actions are stable and the effect is a bootstrap,
-    // not a subscription.
+    // Runs once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /** A standby reloads whenever the till's snapshot has been applied. */
+  const refreshLink = link.refresh;
+  useEffect(() => {
+    if (!standby) return;
+    let unlisten: (() => void) | undefined;
+    let alive = true;
+    onSnapshotApplied(() => {
+      reload(false).catch(e => console.error('Reload after snapshot failed:', e));
+      refreshLink();
+    })
+      .then(u => { if (alive) unlisten = u; else u(); })
+      .catch(() => {});
+    return () => { alive = false; unlisten?.(); };
+  }, [standby, reload, refreshLink]);
 
   /**
    * Clears history, then resets the in-memory state to match rather than
@@ -231,6 +281,19 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
   }, [commitVoid, toast]);
   const openOrderCount =
     orders.state.preparing.length + orders.state.grill.length + orders.state.ready.length;
+
+  // The phone has screens of its own (src/app/phone/), and never the desktop
+  // ones squeezed to phone width. They read the same state the laptop does.
+  if (mobile) {
+    return (
+      <PhoneApp
+        orders={orders}
+        sessions={sessions}
+        menuItems={menu.state.menuItems}
+        dataLoaded={dataLoaded}
+      />
+    );
+  }
 
   let pageContent: React.ReactNode;
 
@@ -378,6 +441,9 @@ function AppInner({ onLogout }: { onLogout: () => void }) {
         cancelLabel="Keep working"
         destructive
       />
+
+      {/* Never modal and never in the way: the till works to the last percent. */}
+      <BatteryBanner />
     </TicketMenuProvider>
   );
 }
@@ -407,12 +473,49 @@ async function demoFallback(): Promise<PersistedData | null> {
   return buildDemoSnapshot();
 }
 
+/**
+ * What the program needs to know before its first screen: whether this is the
+ * phone, and what role this device plays. Asked once.
+ */
+interface Boot {
+  mobile: boolean;
+  link: LinkStateView | null;
+}
+
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [boot, setBoot] = useState<Boot | null>(null);
 
-  if (!isAuthenticated) {
+  useEffect(() => {
+    (async () => {
+      const mobile = await detectPlatform();
+      let link: LinkStateView | null = null;
+      try {
+        // The link replicates whichever file this build trades on, so a demo
+        // build mirrors its demo data and never the real shop's.
+        await setLinkDataDb(DB_FILE);
+        link = await getLinkState();
+      } catch {
+        // No Tauri (a browser): no link, and the laptop as it always was.
+      }
+      // The backstop under the save coordinator: a standby cannot write.
+      setPersistenceReadOnly(link?.role === 'standby');
+      setBoot({ mobile, link });
+    })();
+  }, []);
+
+  if (!boot) {
+    return <div className="screen-h screen-w bg-[var(--app-bg)]" />;
+  }
+
+  // The phone has no sign-in (owner's decision: the owner controls who gets
+  // the APK), in any role, and so never runs the sign-in's first-run write.
+  // The laptop's sign-in is unchanged.
+  if (!boot.mobile && !isAuthenticated) {
     return <LoginPage onLogin={() => setIsAuthenticated(true)} />;
   }
+
+  const standby = boot.link?.role === 'standby';
 
   /**
    * The order matters. Toasts are how undo reports what it did, so the history
@@ -422,10 +525,12 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ToastProvider>
-        <HistoryProvider>
+        <HistoryProvider disabled={standby}>
           <NavigationProvider>
             <DragProvider>
-              <AppInner onLogout={() => setIsAuthenticated(false)} />
+              <LinkProvider initial={boot.link}>
+                <AppInner onLogout={() => setIsAuthenticated(false)} />
+              </LinkProvider>
             </DragProvider>
           </NavigationProvider>
         </HistoryProvider>

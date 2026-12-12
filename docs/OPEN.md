@@ -46,6 +46,67 @@ repository is meant to be private for this reason. The fix is to store a hash
 of the password and the PIN rather than the values, which touches sign-in, the
 PIN pad and the settings that change them.
 
+## The standby phone holds the same plain-text sign-in
+
+**Found:** Phase 8A, from the plan's risks · **Take it:** with the entry above
+**Where:** every snapshot carries `app_state` whole, so the phone's copy of
+`hotdads.db` (in the app's private storage) holds `login_username`,
+`login_password` and `revenue_pin` as the laptop does.
+
+**What happens if it is not fixed:** a personal phone, which leaves the stall
+in someone's pocket, carries the till's sign-in and money PIN. Android's app
+storage is private to the app, so reading it needs the phone unlocked and a
+debug build (which these are) or root. Fixed by the entry above; nothing to do
+on the link's side.
+
+---
+
+## The Android build does not run as `pnpm tauri android build` on this laptop
+
+**Found:** Phase 8A, Task 1 · **Take it:** when Developer Mode is turned on
+**Where:** `android-toolchain\build-apk.sh` (outside the repository).
+
+**What happens if it is not fixed:** Tauri's Android build symlinks the Rust
+library into `gen/android/app/src/main/jniLibs`, and Windows refuses symlinks
+without Developer Mode. Turning it on needs administrator rights, which the
+agent does not have (`reg add` returned *Access is denied*). `build-apk.sh`
+does the same steps with a copy instead of a link: builds the front end,
+`cargo build --target aarch64-linux-android`, copies the `.so` into `jniLibs`,
+and runs Gradle with Tauri's Rust step skipped. It works, but it is a script
+outside the repository that must be kept in step with Tauri's own build. Once
+Developer Mode is on, use `pnpm tauri android build --apk --target aarch64
+--debug` and the script can go.
+
+---
+
+## The phone's notification text can lag when the WebView is paused
+
+**Found:** Phase 8A, Task 5 · **Take it:** if the owner relies on the
+notification rather than opening the app
+**Where:** `src/app/phone/androidBridge.ts` sends the text; `StandbyService.kt`
+shows it.
+
+**What happens if it is not fixed:** the background link is Rust and keeps
+receiving snapshots with the screen off. The notification's *Updated N s ago*
+text is set from the front end, which Android pauses with the screen off, so
+the text can be older than the data. The data is not stale; the label is.
+Opening the app shows the true figure. A fix moves the text into Rust, which
+needs a Tauri mobile plugin.
+
+---
+
+## The laptop light only appears once a phone is paired
+
+**Found:** Phase 8A, Task 6 · **Take it:** only if the owner wants it
+**Where:** `StandbyLight` in `src/app/components/StandbyIndicators.tsx`.
+
+**What happens if it is not fixed:** nothing. A laptop that has never paired
+shows no light at all rather than a permanent red one, so a shop that does not
+use a phone sees no change. Noted because the plan describes the light without
+saying so.
+
+---
+
 ## The nav slot is outside the revenue lock
 
 **Found:** 1C-i (the export), 1C-ii-b (the slot) · **Narrowed:** Phase 6, ADR-042

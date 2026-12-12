@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { restoreAction, useHistory } from '../lib/history';
 import { getAppSetting, setAppSetting } from '../../db/persistence';
 import { printOrder, formatTicket } from '../../print/printTicket';
+import { isMobile } from '../lib/platform';
 import type { View } from '../lib/navigation';
 import { DEFAULT_LOOK, LOOK_CLASS, parseLook, type Look } from '../ui/tokens';
 import type { Order } from '../types';
@@ -171,6 +172,7 @@ export function useSettings(currentView: View) {
       timestamp: Date.now(),
       paid: 'cash',
     };
+    if (isMobile()) return;
     await invoke('print_ticket', {
       printerName: printerName || '',
       ticketText: formatTicket(testOrder, { storeName: 'Hot Dads POS — Test' }),
@@ -201,6 +203,7 @@ export function useSettings(currentView: View) {
    * list's too — one path, so both print the same way and fail the same way.
    */
   const printReorderList = useCallback(async (lines: string[], title = 'REORDER LIST') => {
+    if (isMobile()) return;
     try {
       const body = [
         '='.repeat(42),

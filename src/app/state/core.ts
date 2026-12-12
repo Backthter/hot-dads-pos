@@ -61,10 +61,18 @@ export interface StateCore {
  * have produced that state. The ref's *identity* is stable from the first
  * render, which is what lets the hooks close over it safely.
  */
-export function useDataCore(initial: DataSnapshot): StateCore {
+export function useDataCore(initial: DataSnapshot, readOnly = false): StateCore {
   const snapshot = useRef<DataSnapshot>(initial);
+  // A ref, so the coordinator's identity stays stable when a device's role
+  // changes (8B) and no handler has to be rebuilt for it.
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
 
   const saveImmediate = useCallback(async (override?: Partial<PersistedData>) => {
+    // A standby never saves (Phase 8). Its data arrives whole from the till,
+    // and writing back its in-memory copy could later carry a stale write over
+    // the till's on hand back.
+    if (readOnlyRef.current) return;
     try {
       const data = override ? { ...snapshot.current, ...override } : snapshot.current;
       await saveAllData(data);
@@ -91,6 +99,7 @@ export function useDataPersistence(
   core: StateCore,
   current: DataSnapshot,
   dataLoaded: boolean,
+  readOnly = false,
 ): void {
   const { snapshot } = core;
   const saveTimeoutRef = useRef<number | null>(null);
@@ -108,7 +117,8 @@ export function useDataPersistence(
   ]);
 
   useEffect(() => {
-    if (!dataLoaded) return;
+    // Off on a standby, for the same reason as `saveImmediate` above.
+    if (!dataLoaded || readOnly) return;
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     saveTimeoutRef.current = window.setTimeout(async () => {
       try {
@@ -125,7 +135,7 @@ export function useDataPersistence(
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     };
   }, [
-    snapshot, dataLoaded,
+    snapshot, dataLoaded, readOnly,
     current.menuItems, current.categories, current.orders, current.parkedSessions,
     current.stockItems, current.stockAssignments, current.stockMovements,
     current.inventorySnapshots, current.oversellEvents, current.orderCounter,

@@ -92,7 +92,7 @@ const DEPTH = 60;
 /** How long a run of the same edit stays open to merging. */
 const COALESCE_MS = 1800;
 
-export function HistoryProvider({ children }: { children: ReactNode }) {
+export function HistoryProvider({ children, disabled = false }: { children: ReactNode; disabled?: boolean }) {
   const [past, setPast] = useState<Entry[]>([]);
   const [future, setFuture] = useState<Entry[]>([]);
   const [pending, setPending] = useState<{ entry: Entry; direction: 'undo' | 'redo' } | null>(null);
@@ -100,6 +100,9 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
   const toast = useToast();
 
   const record = useCallback((action: UndoableAction) => {
+    // A standby has nothing to undo: it never changes data, and an undo that
+    // wrote would break the rule that only the till writes (Phase 8).
+    if (disabled) return;
     const now = Date.now();
     setPast(prev => {
       const top = prev[prev.length - 1];
@@ -115,7 +118,7 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
     });
     // Doing something new invalidates the branch that was undone away from.
     setFuture([]);
-  }, []);
+  }, [disabled]);
 
   const perform = useCallback(async (entry: Entry, direction: 'undo' | 'redo') => {
     try {

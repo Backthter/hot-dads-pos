@@ -1,14 +1,30 @@
+// The tables that replicate, and the code that reads and writes them. Shared
+// by cloud sync and the standby link so the two can never disagree.
+mod replicate;
+// Cloud sync and ticket printing are the laptop's alone. Neither is compiled
+// into the phone: only the laptop talks to the cloud (03-INVARIANTS.md), and
+// the stall does not print from the phone.
+#[cfg(desktop)]
 mod sync;
+#[cfg(desktop)]
 mod print;
+// The standby phone (Phase 8): the till keeps a paired phone holding a full
+// copy of its data over local WiFi, and the laptop reads its own battery to
+// warn early.
+mod link;
+mod battery;
 
+#[cfg(desktop)]
 use sync::SyncState;
 use std::path::PathBuf;
+#[cfg(desktop)]
 use std::sync::Mutex;
 use tauri::Manager;
 use tauri::Emitter;
 use rusqlite::Connection;
 use serde::Serialize;
 
+#[cfg(desktop)]
 fn find_extension(app: &tauri::App) -> PathBuf {
     let names = ["cloudsync.dll", "cloudsync.so", "cloudsync.dylib"];
 
@@ -402,6 +418,18 @@ fn add_column_if_missing(conn: &Connection, table: &str, column: &str, definitio
     }
 }
 
+/// Where this device's database lives. Managed on every platform: the storage
+/// check and the exports need it, and cloud sync's own copy is desktop-only.
+pub struct DbPath(pub PathBuf);
+
+/// True on the phone. The front end asks once at startup and keeps the answer,
+/// rather than sniffing the user agent: what matters is what was compiled in,
+/// and `cfg(mobile)` is exactly that.
+#[tauri::command]
+fn is_mobile() -> bool {
+    cfg!(mobile)
+}
+
 #[derive(Serialize)]
 pub struct DiagReport {
     db_path: String,
@@ -422,9 +450,9 @@ pub struct DiagReport {
 }
 
 #[tauri::command]
-fn diagnose_storage(state: tauri::State<SyncState>) -> DiagReport {
+fn diagnose_storage(state: tauri::State<DbPath>) -> DiagReport {
     let mut errors = Vec::new();
-    let db_path = state.db_path.lock().unwrap().clone();
+    let db_path = state.0.clone();
     let db_path_str = db_path.display().to_string();
     let cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_else(|e| format!("(error: {e})"));
     let app_data_dir_str = db_path.parent().map(|p| p.display().to_string()).unwrap_or_else(|| "(unknown)".to_string());
@@ -500,7 +528,7 @@ async fn close_app(window: tauri::Window) {
 /// resolved path is returned so the UI can show exactly where it landed.
 #[tauri::command]
 fn write_export(
-    state: tauri::State<SyncState>,
+    state: tauri::State<DbPath>,
     file_name: String,
     contents: Vec<u8>,
 ) -> Result<String, String> {
@@ -509,7 +537,7 @@ fn write_export(
         return Err("Invalid file name".to_string());
     }
 
-    let db_path = state.db_path.lock().map_err(|e| e.to_string())?.clone();
+    let db_path = state.0.clone();
     let base = db_path
         .parent()
         .ok_or_else(|| "Could not resolve the data folder".to_string())?
@@ -523,8 +551,8 @@ fn write_export(
 
 /// Where exports are written, so the UI can say so before anything is written.
 #[tauri::command]
-fn export_folder(state: tauri::State<SyncState>) -> Result<String, String> {
-    let db_path = state.db_path.lock().map_err(|e| e.to_string())?.clone();
+fn export_folder(state: tauri::State<DbPath>) -> Result<String, String> {
+    let db_path = state.0.clone();
     db_path
         .parent()
         .map(|p| p.join("exports").display().to_string())
@@ -569,8 +597,13 @@ pub fn run() {
             // copies it into the target folder. A machine that already has a
             // database never reads it — `!db_path.exists()` is what keeps a
             // reinstall or an update from overwriting a till's real data.
+            //
+            // Never on the phone. A standby starts empty and is filled only by
+            // the till's snapshot; starting from the shipped copy would give it
+            // a plausible but stale shop, and it must never be able to become
+            // a till on data it was not sent (03-INVARIANTS.md).
             let old_db_path = resource_dir.join("data").join("hotdads.db");
-            if old_db_path.exists() && !db_path.exists() {
+            if cfg!(desktop) && old_db_path.exists() && !db_path.exists() {
                 let _ = std::fs::copy(&old_db_path, &db_path);
                 let _ = std::fs::remove_file(old_db_path.with_extension("db-wal"));
                 let _ = std::fs::remove_file(old_db_path.with_extension("db-shm"));
@@ -579,34 +612,91 @@ pub fn run() {
 
             run_migrations(&db_path);
 
-            let ext_path = find_extension(&app);
+            // This device's identity and role. Local only: `device_link` is
+            // never replicated (see link.rs). The laptop defaults to the till,
+            // a fresh phone to a standby with no data.
+            {
+                let conn = Connection::open(&db_path).expect("Failed to open database");
+                if let Err(e) = link::ensure_device_link(&conn, cfg!(mobile)) {
+                    eprintln!("{e}");
+                }
+            }
+            app.manage(std::sync::Arc::new(link::LinkState::new(db_path.clone(), cfg!(mobile))));
+            link::start(app.handle().clone());
 
-            app.manage(SyncState {
-                db_path: Mutex::new(db_path),
-                extension_path: Mutex::new(ext_path),
-                config: Mutex::new(None),
-                stream: tokio::sync::Mutex::new(None),
-                last_data_version: Mutex::new(None),
-            });
+            #[cfg(desktop)]
+            {
+                let ext_path = find_extension(&app);
+                app.manage(SyncState {
+                    db_path: Mutex::new(db_path.clone()),
+                    extension_path: Mutex::new(ext_path),
+                    config: Mutex::new(None),
+                    stream: tokio::sync::Mutex::new(None),
+                    last_data_version: Mutex::new(None),
+                });
+            }
+
+            app.manage(DbPath(db_path));
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            sync::sync_get_version,
-            sync::sync_init_tables,
-            sync::sync_connect,
-            sync::sync_now,
-            sync::sync_send_changes,
-            sync::sync_check_changes,
-            sync::sync_has_unsent_changes,
-            sync::sync_is_connected,
-            sync::sync_disconnect,
-            diagnose_storage,
-            print::print_ticket,
-            close_app,
-            write_export,
-            export_folder,
-        ])
+        .invoke_handler(handlers())
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// The commands the front end may call. Two lists because `generate_handler!`
+/// cannot take a `cfg` per entry: the laptop's adds cloud sync and printing.
+#[cfg(desktop)]
+fn handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        sync::sync_get_version,
+        sync::sync_init_tables,
+        sync::sync_connect,
+        sync::sync_now,
+        sync::sync_send_changes,
+        sync::sync_check_changes,
+        sync::sync_has_unsent_changes,
+        sync::sync_is_connected,
+        sync::sync_disconnect,
+        print::print_ticket,
+        diagnose_storage,
+        close_app,
+        write_export,
+        export_folder,
+        is_mobile,
+        link::link_get_state,
+        link::link_set_role,
+        link::link_get_status,
+        link::link_set_data_db,
+        link::link_pair_start,
+        link::link_pair_cancel,
+        link::link_pair_enter,
+        link::link_unpair,
+        link::link_reconnect,
+        link::link_set_settings,
+        battery::battery_status,
+    ]
+}
+
+#[cfg(mobile)]
+fn handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        diagnose_storage,
+        close_app,
+        write_export,
+        export_folder,
+        is_mobile,
+        link::link_get_state,
+        link::link_set_role,
+        link::link_get_status,
+        link::link_set_data_db,
+        link::link_pair_start,
+        link::link_pair_cancel,
+        link::link_pair_enter,
+        link::link_unpair,
+        link::link_reconnect,
+        link::link_set_settings,
+        battery::battery_status,
+    ]
 }

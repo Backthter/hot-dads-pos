@@ -11,6 +11,7 @@ import {
   Button, IconButton, SECTION_COLOR, SECTION_LABEL, Tooltip, alpha, useSection,
   DURATION, GLIDE, useReducedMotion, type SectionId,
 } from '../ui';
+import { StandbyLight } from './StandbyIndicators';
 
 /**
  * The one permanent strip across the top of the app.
@@ -126,6 +127,10 @@ export function Navigation({ section }: { section: SectionId }) {
         />
 
         <NavSlotTarget />
+
+        {/* Phase 8: whether the paired phone holds the latest. Nothing at all
+            on a laptop that has never paired. */}
+        <StandbyLight />
 
         <span className="w-px h-[30px] shrink-0" style={{ background: 'var(--app-border)' }} />
 

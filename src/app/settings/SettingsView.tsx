@@ -8,6 +8,8 @@ import {
 import { NavActions, NavSlot, NavTab, NavTabs } from '../components/Navigation';
 import { WipeDataPanel, type WipeScope } from '../components/WipeDataPanel';
 import { SyncSettings } from '../../db/SyncSettings';
+import { isMobile } from '../lib/platform';
+import { StandbyPanel } from './StandbyPanel';
 import { getAppSetting, setAppSetting } from '../../db/persistence';
 import { useBackHandler, useTabStep } from '../lib/navigation';
 import { useStickyState } from '../lib/screenState';
@@ -1108,56 +1110,63 @@ function ProgramSettings({
         control={<Toggle checked={fullscreen} onChange={onFullscreen} label="Fullscreen" />}
       />
 
-      <SettingRow
-        title="Receipt printer"
-        description={HINT.printer}
-        control={<Toggle checked={autoPrint} onChange={onAutoPrint} label="Print automatically" />}
-      >
-        {autoPrint && (
-          <div className="flex items-end gap-[12px] flex-wrap">
-            <div className="flex-1 min-w-[240px]">
-              <TextInput
-                label="Printer name"
-                hint={HINT.printerName}
-                value={printerName}
-                placeholder="EPSON TM-T82"
-                icon={<Printer size={15} />}
-                onChange={e => onPrinterName(e.target.value)}
-              />
+      {/* Nothing prints from the phone: its print command is compiled out. */}
+      {!isMobile() && (
+        <SettingRow
+          title="Receipt printer"
+          description={HINT.printer}
+          control={<Toggle checked={autoPrint} onChange={onAutoPrint} label="Print automatically" />}
+        >
+          {autoPrint && (
+            <div className="flex items-end gap-[12px] flex-wrap">
+              <div className="flex-1 min-w-[240px]">
+                <TextInput
+                  label="Printer name"
+                  hint={HINT.printerName}
+                  value={printerName}
+                  placeholder="EPSON TM-T82"
+                  icon={<Printer size={15} />}
+                  onChange={e => onPrinterName(e.target.value)}
+                />
+              </div>
+              <Button
+                variant={printing === 'failed' ? 'danger' : 'secondary'}
+                disabled={printing === 'busy'}
+                hint={HINT.testPrint}
+                icon={printing === 'done' ? <Check size={16} /> : <Printer size={16} />}
+                onClick={async () => {
+                  setPrinting('busy');
+                  try {
+                    await onTestPrint();
+                    setPrinting('done');
+                    toast.show('Test ticket sent', { kind: 'success' });
+                  } catch {
+                    setPrinting('failed');
+                    toast.show('Could not reach the printer', {
+                      kind: 'danger',
+                      detail: 'Check it is switched on, and that the name above matches exactly.',
+                    });
+                  }
+                  window.setTimeout(() => setPrinting('idle'), 2600);
+                }}
+              >
+                {printing === 'busy' ? 'Printing…' : printing === 'done' ? 'Printed' : printing === 'failed' ? 'Failed' : 'Test print'}
+              </Button>
             </div>
-            <Button
-              variant={printing === 'failed' ? 'danger' : 'secondary'}
-              disabled={printing === 'busy'}
-              hint={HINT.testPrint}
-              icon={printing === 'done' ? <Check size={16} /> : <Printer size={16} />}
-              onClick={async () => {
-                setPrinting('busy');
-                try {
-                  await onTestPrint();
-                  setPrinting('done');
-                  toast.show('Test ticket sent', { kind: 'success' });
-                } catch {
-                  setPrinting('failed');
-                  toast.show('Could not reach the printer', {
-                    kind: 'danger',
-                    detail: 'Check it is switched on, and that the name above matches exactly.',
-                  });
-                }
-                window.setTimeout(() => setPrinting('idle'), 2600);
-              }}
-            >
-              {printing === 'busy' ? 'Printing…' : printing === 'done' ? 'Printed' : printing === 'failed' ? 'Failed' : 'Test print'}
-            </Button>
-          </div>
-        )}
-      </SettingRow>
+          )}
+        </SettingRow>
+      )}
 
       <CredentialsPanel />
       <RevenuePinPanel onChanged={onRevenuePinChanged} />
 
+      {/* Phase 8: the laptop's half of the standby phone. */}
+      {!isMobile() && <StandbyPanel />}
+
       <WipeDataPanel onWipe={onWipe} />
 
-      <SyncSettings />
+      {/* Cloud sync is the laptop's alone, and compiled out of the phone. */}
+      {!isMobile() && <SyncSettings />}
     </div>
   );
 }

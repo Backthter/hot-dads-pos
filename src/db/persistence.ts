@@ -29,6 +29,26 @@ export interface PersistedData {
 const DB_VERSION = '6';
 let saveQueue: Promise<void> = Promise.resolve();
 
+/**
+ * A standby never writes (03-INVARIANTS.md, Phase 8).
+ *
+ * Its domain tables change only when the till's snapshot is applied, in Rust.
+ * If the front end wrote its in-memory copy back, it would bump the database's
+ * `data_version`, and a later hand back could carry a stale write over the
+ * till's. The save coordinator is already off on a standby (`core.ts`); this is
+ * the backstop under it, so a settings effect or a stray `setAppSetting` cannot
+ * write either. Every writer below checks it. Reading is unaffected.
+ */
+let readOnly = false;
+
+export function setPersistenceReadOnly(value: boolean): void {
+  readOnly = value;
+}
+
+export function isPersistenceReadOnly(): boolean {
+  return readOnly;
+}
+
 function parseDealItems(raw: string | null | undefined): DealItem[] {
   try {
     const parsed = JSON.parse(raw || '[]');
@@ -607,6 +627,7 @@ async function runSave(data: PersistedData): Promise<void> {
 }
 
 export async function saveAllData(data: PersistedData): Promise<void> {
+  if (readOnly) return saveQueue;
   saveQueue = saveQueue.then(() => runSave(data));
   return saveQueue;
 }
@@ -624,6 +645,7 @@ export async function getAppSetting(key: string): Promise<string | null> {
 }
 
 export async function setAppSetting(key: string, value: string): Promise<void> {
+  if (readOnly) return;
   const db = await getDb();
   await db.execute(
     "INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)",
@@ -641,6 +663,7 @@ export async function setAppSetting(key: string, value: string): Promise<void> {
  * line without rebuilding its whole menu by hand.
  */
 export async function clearTransactionalData(): Promise<void> {
+  if (readOnly) return;
   try {
     const db = await getDb();
     await db.execute('DELETE FROM order_items');
@@ -662,6 +685,7 @@ export async function clearTransactionalData(): Promise<void> {
 }
 
 export async function clearAllData(): Promise<void> {
+  if (readOnly) return;
   try {
     const db = await getDb();
     await db.execute('DELETE FROM order_items');

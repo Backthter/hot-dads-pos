@@ -1,10 +1,10 @@
 # Where this is
 
-**Now:** V1 complete — see `plan/V2-COMMERCIAL.md`. Phase 7, the last, is in `phases/PHASE-7-VISUAL-DIRECTION.md`
+**Now:** Phase 8B, take over and hand back — `plan/PHASE-8-PROMPT.md` Part C. 8A (the standby mirror) is in `phases/PHASE-8A-STANDBY-MIRROR.md`; the owner's setup is `STANDBY-SETUP.md`
 **Default branch:** `master`
-**Checks:** 824 in `metrics.check.ts`, all passing — Phase 7 added 26. `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
+**Checks:** 848 in `metrics.check.ts`, all passing — Phase 8A added 24. `cargo test`: 16 passing, 7 ignored (8B's role cases). `pnpm typecheck` is clean. **This repository uses pnpm**; `npm i`
 writes a `package-lock.json` and flattens the layout.
-**Next ADR:** 044 — `02-DECISIONS.md` ends at ADR-043 (The darker look is opt-in until the owner commits, Phase 7)
+**Next ADR:** 049 — `02-DECISIONS.md` ends at ADR-048 (Low battery is a banner, never a blocking screen, Phase 8A)
 
 This page is an index of plans, not a plan. One line per phase. If it takes ten
 minutes to read, it has stopped doing its job.
@@ -37,15 +37,20 @@ Updated by every phase, as part of that phase's work.
 | **5** | Order Mode and All Orders are one Orders section with *Take order* and *All orders* tabs, each in its own colour; Home has four tiles; the bar is back · Home · tabs │ undo · redo · title, flat, with no quick-swap button | 041 |
 | **6** | Export asks for the revenue PIN; a third workbook, the Sales report — a sheet per month (per day for a session), totals as formulas, blanks not zeros, rupee format and filters; the summary's break-even takes the sales mix | 042 |
 | **7** | Settings · Look: *Current* or *Darker* (near-black page, panels a step above, fields sunk below), Current until the owner commits; body text held to 7:1 in both; lift on every button and card, a bloom under the controls that commit | 043 |
+| **8A** | An Android phone as a live, read-only standby: the same program built by Tauri for Android; the phone hosts the hotspot and the link does not care who does; one till, the whole state on every change, acknowledged by hash, with epochs; `device_link` never replicates; low battery is a banner | 044–048 |
 
 ## Next
 
-**V1's phases are all done.** `plan/V1-REMAINING-PROMPT.md` has nothing left to
-start; what V1 found and left alone is in `OPEN.md`. Next is V2 — see
+**Phase 8B** — take over and hand back, `plan/PHASE-8-PROMPT.md` Part C. Then
+the owner's own phone UI (not planned yet). V1's phases are all done; V2 is
 `plan/V2-COMMERCIAL.md`.
 
+Before relying on the phone: the owner's setup (`STANDBY-SETUP.md`) and drill
+steps 1, 2 and 6 (`phases/PHASE-8A-STANDBY-MIRROR.md`). The phone takes no
+orders until 8B.
+
 Before trading on this build: run `pnpm tauri:dev` once against a **copy** of the
-real database. 1C-ii-b's `cost_entries.applies_to`, and every column added since,
+real database. Phase 8A adds the `device_link` table, created in Rust at startup. 1C-ii-b's `cost_entries.applies_to`, and every column added since,
 has never run under the real Tauri migration.
 
 **There is no Phase 1D.** It was absorbed into 1C, because splitting the tables
