@@ -2106,3 +2106,139 @@ lighter than the page it sat in (#09090b), so a field read as raised.
 
 **Not this:** committing to Darker is a one-line change of `DEFAULT_LOOK`,
 the owner's to make after trying it. Until then nothing else may assume it.
+
+---
+
+## ADR-044 — The standby is a Tauri Android build, not V2's PWA
+
+**Status:** accepted · 2026-12 · Phase 8A · `plan/PHASE-8-STANDBY-PHONE.md`
+
+**Context:** the till laptop died during a service and took with it everything
+the stall knew: what was on the grill, what was waiting, what was parked. The
+fix is a phone that holds a live copy and can carry on. `V2-COMMERCIAL.md`
+Phase D already plans a phone, as a PWA (SQLite WASM, a service worker)
+syncing through a server.
+
+**Decision:** the standby is **the same program built for Android** by Tauri
+v2: the same React front end, the same Rust SQLite layer, the same replication
+code (`replicate.rs`). `cfg(desktop)` / `cfg(mobile)` decide what exists on
+each: printing and cloud sync are desktop only; the phone gets its own screens
+under `src/app/phone/`. `minSdk 24` (Android 7.0), debug APKs only for now.
+
+**Rejected:**
+
+- *The PWA.* A page served by the laptop dies with the laptop; service workers
+  need a secure context, which a bare LAN address is not; and there is no
+  server at a market with no internet.
+- *A separate native Android app.* A second copy of every domain rule.
+
+**Not this:** V2's three-screen phone layout is still the target for the
+owner's own phone UI later. The phone screens in this phase are placeholders
+for it, not a competitor.
+
+---
+
+## ADR-045 — The phone hosts the network, and the app does not care who does
+
+**Status:** accepted · 2026-12 · Phase 8A
+
+**Context:** the link must work with no venue WiFi and no mobile data, and must
+survive the laptop dying.
+
+**Decision:**
+
+- **The recommended setup is the phone's hotspot with mobile data off, the
+  laptop joining it.** A laptop-hosted network dies with the laptop, which is
+  the event this is for, and Windows' hotspot usually refuses to start with no
+  internet to share.
+- **The app needs only that both devices are on one network.** Discovery is a
+  UDP beacon (port 47811) every 2 s, sent to the broadcast address and
+  directly to every address a beacon was heard from in the last 10 s; the
+  link is TCP on port 47812. No address is ever typed. A travel router or
+  venue WiFi works with no change, where the network lets devices see each
+  other.
+- **Every device beacons, whatever its role.** The plan has only the till
+  beaconing. A standby beaconing too lets the laptop's self-test say *the
+  phone is in range* before it ever connects, and the direct reply is what
+  gets through on hotspots that drop broadcasts in one direction. Phase 8B
+  needs a standby's beacon anyway, for *two tills heard*.
+- **Traffic is authenticated, not encrypted.** A mutual challenge-response
+  over the pairing secret; the hotspot's WPA2 covers the air.
+
+**Rejected:** *a laptop-hosted network* (above); *typing an IP address* (the
+address changes every time the hotspot restarts).
+
+---
+
+## ADR-046 — One till; the whole state, every time; epochs
+
+**Status:** accepted · 2026-12 · Phase 8A
+
+**Context:** two devices holding the shop's data could merge row by row. A merge
+is the one piece of this that would be hard to get right, and wrong quietly.
+
+**Decision:**
+
+- **Exactly one device is the till.** Only the till changes data. Every other
+  paired device is a standby whose data is *replaced* by what the till sends.
+- **A snapshot is the whole state**: every table in `SYNC_TABLES`, in order,
+  read by the same `read_table_data` cloud sync uses, sent when the till's
+  `data_version` moves and 500 ms have passed, and always once on connect. A
+  missed snapshot never matters: the next one heals it.
+- **Apply is one transaction** through `replicate::write_rows`, the cloud
+  download's own code: `Replace` tables cleared and refilled (cleared even
+  when the snapshot's copy is empty, `EmptyTable::Clear`, unlike cloud
+  download), `Append` tables insert-or-ignore. Columns are the intersection
+  of the snapshot's and the local table's, so a phone one migration behind
+  does not refuse the lot.
+- **The standby acknowledges with the snapshot's sha256.** The till's light is
+  built from that, not from "a socket is open".
+- **Epochs.** `device_link.epoch` rises on every take over and hand back
+  (8B). A standby refuses a snapshot from a lower epoch than its own and
+  raises its own to a higher one.
+- **Uncompressed.** The plan said "compressed". Compression needs a crate the
+  phase did not allow; a few thousand rows of JSON is nothing on local WiFi.
+
+**Rejected:** *row-level merge*; *sending only changes* (a missed delta is a
+silent hole; a missed snapshot is healed by the next).
+
+---
+
+## ADR-047 — `device_link` never replicates
+
+**Status:** accepted · 2026-12 · Phase 8A
+
+**Context:** each device needs to know who it is: its id, its role, its epoch,
+its paired peer and the shared secret.
+
+**Decision:** a local-only table, `device_link`, one row (`id = 1`), created
+in Rust at startup (`link::ensure_device_link`) rather than by a front-end
+migration, so it exists before the front end asks anything. It is not in
+`SYNC_TABLES`, not in `PersistedData`, and not in any snapshot; a Rust test
+(`device_link_never_replicates`) fails if it is added to `SYNC_TABLES`. A fresh
+phone seeds as `standby`, a fresh laptop as `till`. The secret is never sent to
+the front end (`LinkRecord` skips it).
+
+**Rejected:** *a row in `app_state`*. `app_state` replicates; the first snapshot
+would overwrite the phone's role with the laptop's.
+
+---
+
+## ADR-048 — Low battery is a banner, never a blocking screen
+
+**Status:** accepted · 2026-12 · Phase 8A
+
+**Context:** the laptop's battery running down is the likeliest way to lose it.
+A warning that blocks the till at the moment the queue is longest costs more
+than the battery.
+
+**Decision:** below the warning threshold (20 % by default), on battery, a strip
+at the bottom: "Battery N%. Open Hot Dads on the phone." Below the urgent
+threshold (10 %), red, and it adds the standby's state. It takes no input
+(`pointer-events: none`) and covers nothing that cannot be scrolled to. Both
+thresholds are in Settings · Standby phone, stored in `device_link`. On AC, or
+where Windows cannot read the battery, nothing shows. Read with
+`GetSystemPowerStatus` (`battery.rs`), polled every 30 s, every 10 s on
+battery.
+
+**Rejected:** *a modal at 10 %.* The owner's direction: banners only.

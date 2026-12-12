@@ -33,6 +33,7 @@ src/
       tabs/             the four analytics tabs, and the tab set as data
     inventory/          the stock screens
     settings/           the settings screen
+    phone/              the standby phone's own screens (Phase 8A)
     ui/                 the design system: tokens, primitives, motion, clock
     imports/            Figma-exported SVG artwork
   db/
@@ -40,6 +41,7 @@ src/
     persistence.ts      load and save the whole world
     database.ts         the SQLite handle
     sync-client.ts      typed wrappers over the Tauri sync commands
+    link-client.ts      typed wrappers over the standby link's commands
     SyncSettings.tsx    the sync panel in Settings
   print/printTicket.ts  receipt formatting
   styles/               CSS variables and fonts
@@ -47,8 +49,12 @@ src-tauri/data/
   hotdads.db            the shop's database, shipped as a seed (below)
 src-tauri/src/
   lib.rs                Tauri setup, commands, DB bootstrap
-  sync.rs               the SCSP client and the table replication
-  print.rs              raw printing
+  replicate.rs          SYNC_TABLES, and reading and writing whole tables
+  sync.rs               the SCSP client (desktop only)
+  link.rs               the standby link: device_link, beacons, snapshots
+  battery.rs            the laptop's battery, for the low-battery banner
+  print.rs              raw printing (desktop only)
+src-tauri/gen/android/  the generated Android project (Kotlin shell, manifest)
 docs/                   this directory
 demo/                   a generated six-week dataset; see demo/README.md
 metrics.check.ts        hand-computed checks for the analytics
@@ -276,7 +282,7 @@ row disappears from state is a person calling `deleteEvent`.
 Sync is a Rust-side full-table replication over SCSP to a SQLite Cloud database.
 It is not a merge engine and does not pretend to be one.
 
-`SYNC_TABLES` in `src-tauri/src/sync.rs` lists what replicates, **in order**, and
+`SYNC_TABLES` in `src-tauri/src/replicate.rs` lists what replicates, **in order**, and
 declares each table's write strategy:
 
 - **`Replace`** — current-state tables. Download clears the table and
@@ -298,6 +304,51 @@ What sync does **not** have, and what a later phase is for: row versioning
 (`updated_at` / `deleted_at` / `origin`), a mutation log, and therefore any
 genuine conflict resolution on the `Replace` tables. Two devices editing the
 same menu item offline still resolve last-writer-wins, silently.
+
+Sync is desktop only. It is compiled out of the Android build
+(`03-INVARIANTS.md` §10).
+
+---
+
+## Link
+
+The standby link (Phase 8A) keeps a phone on the same WiFi holding a full copy
+of the till's data. It is in `src-tauri/src/link.rs`, in Rust, so it runs with
+the phone's screen off. It is a second consumer of `replicate.rs`, beside
+sync, and like sync it is not a merge engine.
+
+- **Who a device is** lives in `device_link`, one local row that never
+  replicates (`03-INVARIANTS.md` §7): `device_id`, `role` (`till` |
+  `standby`), `epoch`, the paired peer and its secret, the phone's background
+  toggle, and the laptop's battery thresholds.
+- **Discovery.** Every device sends a UDP beacon to port 47811 every 2 s
+  (`beacon_loop`), broadcast and directly to anyone heard recently. A standby
+  that hears its peer as till connects to TCP 47812 (`standby_connector`).
+- **Pairing** (`till_pair` / `standby_pair`): the laptop shows a 6-digit code
+  for two minutes; the phone types it. Both derive the secret as
+  HMAC-SHA256(code, salt | till id | standby id). Five wrong codes end the
+  window.
+- **Session.** Mutual challenge-response over the secret, then the till sends a
+  full snapshot (`read_snapshot`: every `SYNC_TABLES` table, in order, with a
+  sha256 of the content), then another whenever `PRAGMA data_version` moves
+  and 500 ms have passed. Heartbeats every 2 s both ways carry the last hash;
+  5 s of silence is a lost peer.
+- **Apply** (`apply_snapshot`) is one transaction through `write_rows` with
+  `EmptyTable::Clear`, refuses a lower epoch, then emits
+  `link://snapshot-applied`; the front end reloads from disk.
+- **Roles decide.** `decide()` is the pure function from what a device is and
+  what it heard to what it does. In 8A only *connect as standby* and *stay
+  till* exist; 8B's cases are `#[ignore]`d tests waiting.
+- **The front end.** `useLink` (status every second over
+  `link://status`); on a standby, persistence is read-only and undo is off
+  (`03-INVARIANTS.md` §8). The laptop shows a standby light in the nav bar
+  and the low-battery banner (`StandbyIndicators.tsx`) and has Settings ·
+  Standby phone (`StandbyPanel.tsx`). The phone shows only `phone/PhoneApp`:
+  pairing, a status bar, the board, upcoming orders.
+- **On Android** `MainActivity.kt` holds a WiFi multicast lock (or broadcasts
+  are dropped) and exposes `HotDadsAndroid` to the WebView;
+  `StandbyService.kt` is the optional foreground service that keeps the
+  process alive with the screen off.
 
 ---
 
@@ -381,7 +432,10 @@ itself.
 
 Kept small on purpose. `lib.rs` sets up Tauri, opens the database, and exposes
 a handful of commands. `print.rs` writes raw bytes to a printer. `sync.rs` is
-the only substantial piece, and it is a client for one protocol.
+a client for one protocol; `link.rs` is the standby link (*Link*, above);
+`replicate.rs` is the table reading and writing both share. `battery.rs`
+reads the laptop's power state. `cfg(desktop)` / `cfg(mobile)` decide what
+exists on Android: no printing, no sync.
 
 Nothing in Rust knows about the domain. It moves rows and bytes; every rule in
 this document is enforced in TypeScript.

@@ -233,6 +233,98 @@ undo, and then stops using the count.
 
 ---
 
+## 7 — `device_link` never replicates
+
+**The rule.** The `device_link` table is not in `SYNC_TABLES`, not in
+`PersistedData`, and not in any snapshot. Nothing copies it off the device it
+was made on. *(Phase 8A, ADR-047)*
+
+**Why it exists.** It says who this device is: its role, its epoch, its peer
+and the secret they share. Those are different on every device by definition.
+
+**What breaks.** The first snapshot overwrites the phone's role with the
+laptop's: two tills, both taking orders, each believing the other is a
+standby. The secret travels in the clear inside the snapshot.
+
+**Where it is enforced.**
+
+- `src-tauri/src/link.rs` — `ensure_device_link` creates it in Rust, outside the
+  front end's schema; the test `device_link_never_replicates` fails if
+  `SYNC_TABLES` ever names it.
+- `src-tauri/src/replicate.rs` — `SYNC_TABLES` is the only list a snapshot reads.
+
+---
+
+## 8 — A standby never writes domain tables, except by applying a snapshot
+
+**The rule.** On a device whose role is `standby`, the front end saves nothing:
+the save coordinator, the debounced background save, settings saves and the
+undo stack are all off. The only writer is `link::apply_snapshot`, in one
+transaction. *(Phase 8A)*
+
+**Why it exists.** A standby holds whatever its last reload put in memory. If it
+wrote that back it would move `data_version` and, after a hand back (8B), carry
+a stale copy over the till's newer one.
+
+**What breaks.** Orders taken on the laptop after the standby's last reload
+vanish on hand back, or come back in the wrong stage.
+
+**Where it is enforced.**
+
+- `src/db/persistence.ts` — `setPersistenceReadOnly`; `saveAllData`,
+  `setAppSetting`, `clearTransactionalData` and `clearAllData` return without
+  writing while it is set.
+- `src/app/state/core.ts` — `useDataCore(initial, readOnly)` and
+  `useDataPersistence(..., readOnly)`.
+- `src/app/lib/history.tsx` — `HistoryProvider disabled`.
+- `src/app/App.tsx` — sets all of the above from `device_link.role` at boot,
+  before the first load.
+
+---
+
+## 9 — A device never becomes the till with an empty database
+
+**The rule.** A device becomes the till only after it has applied at least one
+snapshot, or by being the laptop's original install. *(Phase 8A)*
+
+**Why it exists.** A till's snapshot replaces the standby's `Replace` tables
+wholesale. An empty till would send an empty menu, an empty shelf and no open
+orders, and the standby would apply it.
+
+**What breaks.** Everything not in an `Append` log, on every paired device.
+
+**Where it is enforced.**
+
+- `src-tauri/src/link.rs` — a fresh phone seeds `device_link` as `standby`;
+  `has_data` (the `db_version` row in `app_state`) is carried in `LocalView` for
+  8B's *offer take over*, which must never be offered without it.
+- In 8A nothing can make a phone the till at all. 8B adds take over, and must
+  check `has_data` first.
+
+---
+
+## 10 — Only the laptop talks to the cloud
+
+**The rule.** SCSP cloud sync is compiled out of the Android build. *(Phase 8A)*
+
+**Why it exists.** Cloud sync decides direction by whether the local database
+has rows (`OPEN.md`). Two devices uploading full tables to one cloud database
+would each overwrite the other's `Replace` tables.
+
+**What breaks.** The cloud copy flips between the laptop's and the phone's
+state on every sync.
+
+**Where it is enforced.**
+
+- `src-tauri/src/lib.rs` — `#[cfg(desktop)] mod sync;` and the two `handlers()`,
+  the mobile one without any sync command.
+- `src-tauri/Cargo.toml` — the TLS crates SCSP needs are under
+  `cfg(not(any(target_os = "android", target_os = "ios")))`.
+- `src/app/settings/SettingsView.tsx` — the sync panel is not rendered on
+  mobile.
+
+---
+
 # Conventions
 
 Weaker than the invariants above. Breaking one of these does not corrupt data on
