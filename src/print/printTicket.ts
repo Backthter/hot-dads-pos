@@ -1,6 +1,7 @@
 import type { Order, CartItem } from '../app/types';
 import { invoke } from '@tauri-apps/api/core';
 import { groupLines } from '../app/lib/orders';
+import { isMobile } from '../app/lib/platform';
 
 const LINE = '─'.repeat(42);
 const DOUBLE_LINE = '═'.repeat(42);
@@ -105,6 +106,9 @@ export async function printOrder(
   printerName?: string,
   options: TicketOptions = {},
 ): Promise<void> {
+  // The phone has no print command at all (it is compiled out of the Android
+  // build): the stall does not print from it.
+  if (isMobile()) return;
   const ticket = formatTicket(order, options);
 
   try {

@@ -19,6 +19,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["load_extension", "bundled"] }
 tokio = { version = "1", features = ["net", "io-util", "sync"] }
+
+# Cloud sync (sync.rs) is laptop-only, so its TLS stack is not even compiled
+# for the phone. Only the laptop talks to the cloud (03-INVARIANTS.md).
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tokio-rustls = "0.26"
 rustls = "0.23"
 rustls-pki-types = "1"

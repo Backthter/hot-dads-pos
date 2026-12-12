@@ -23,3 +23,14 @@ demo/*.db-shm
 # and the history rather than an empty till. It is read only on a machine that
 # has no database yet, and never written back here. See 00-ARCHITECTURE.md.
 !src-tauri/data/hotdads.db
+
+# Android (Phase 8). The generated project under src-tauri/gen/android is
+# source and is tracked; what Gradle builds inside it is not, and neither is
+# anything that could hold a signing key or a machine's SDK path.
+src-tauri/gen/android/**/build/
+src-tauri/gen/android/**/.gradle/
+src-tauri/gen/android/**/local.properties
+*.jks
+*.keystore
+# Tauri's generated permission schemas, untracked as before.
+src-tauri/gen/schemas/
