@@ -9,6 +9,7 @@ import { NavActions, NavSlot, NavTab, NavTabs } from '../components/Navigation';
 import { WipeDataPanel, type WipeScope } from '../components/WipeDataPanel';
 import { SyncSettings } from '../../db/SyncSettings';
 import { isMobile } from '../lib/platform';
+import { StandbyPanel } from './StandbyPanel';
 import { getAppSetting, setAppSetting } from '../../db/persistence';
 import { useBackHandler, useTabStep } from '../lib/navigation';
 import { useStickyState } from '../lib/screenState';
@@ -1158,6 +1159,9 @@ function ProgramSettings({
 
       <CredentialsPanel />
       <RevenuePinPanel onChanged={onRevenuePinChanged} />
+
+      {/* Phase 8: the laptop's half of the standby phone. */}
+      {!isMobile() && <StandbyPanel />}
 
       <WipeDataPanel onWipe={onWipe} />
 

@@ -57,6 +57,10 @@ import { inventoryCaption, ordersCaption } from './src/app/components/HomeScreen
 import * as XLSX from 'xlsx';
 import { readFileSync } from 'node:fs';
 import {
+  batteryBanner, freshness, selfTest, standbyLight, updatedAgo,
+  FRESH_FOR_MS, STALE_FOR_MS, SELF_TEST_WAIT_MS,
+} from './src/app/lib/standby';
+import {
   DEFAULT_LOOK, LOOK_CLASS, contrastRatio, parseLook, readableOn,
 } from './src/app/ui/tokens';
 import { LIFT } from './src/app/ui/motion';
@@ -3407,6 +3411,62 @@ console.log('\nIdle cutoff');
     [reducedRule.includes('transform: none'), reducedRule.includes('transition: opacity')], [true, true]);
   // D5: behaviour, not palette — the rule is not inside the Darker block.
   check('  in both looks: not scoped to the Darker class', bloomRule.includes(LOOK_CLASS), false);
+}
+
+/* --------------------------------------------- Phase 8A: the standby phone */
+{
+  const T = 1_000_000_000_000;
+  // Freshness, worked by hand: 30 s is still fresh, 30.001 s is not; 2 min is
+  // stale, a moment past is old. Never confirmed is old.
+  check('standby: confirmed now is fresh', freshness(T, T), 'fresh');
+  check('  at exactly 30 s, fresh', freshness(T - FRESH_FOR_MS, T), 'fresh');
+  check('  one ms past 30 s, stale (amber)', freshness(T - FRESH_FOR_MS - 1, T), 'stale');
+  check('  at exactly 2 min, stale', freshness(T - STALE_FOR_MS, T), 'stale');
+  check('  past 2 min, old (red)', freshness(T - STALE_FOR_MS - 1, T), 'old');
+  // The wrong answer: a copy never confirmed reading as fresh.
+  check('  never confirmed is old, not fresh', [freshness(null, T), freshness(undefined, T)], ['old', 'old']);
+  check('  a clock that moved forward is not staleness', freshness(T + 5_000, T), 'fresh');
+
+  // The light. Not connected is red whatever was confirmed a moment ago — the
+  // honest signal that the phone is getting nothing new.
+  check('light: connected and confirmed 2 s ago, green',
+    standbyLight({ connected: true, behind: false, lastAckAt: T - 2_000 }, T), 'green');
+  check('  connected but behind, amber',
+    standbyLight({ connected: true, behind: true, lastAckAt: T - 2_000 }, T), 'amber');
+  check('  connected, silent 45 s, amber', standbyLight({ connected: true, behind: false, lastAckAt: T - 45_000 }, T), 'amber');
+  check('  connected, silent 3 min, red', standbyLight({ connected: true, behind: false, lastAckAt: T - 180_000 }, T), 'red');
+  // The wrong answer: a disconnected phone showing green because its last ack is recent.
+  check('  disconnected with a fresh ack is red, not green',
+    standbyLight({ connected: false, behind: false, lastAckAt: T - 1_000 }, T), 'red');
+
+  check('updated: seconds, minutes, never',
+    [updatedAgo(T - 4_000, T), updatedAgo(T - 125_000, T), updatedAgo(null, T)],
+    ['updated 4 s ago', 'updated 2 min ago', 'never updated']);
+
+  // Battery: on battery at exactly 20 warns, at exactly 10 is urgent.
+  check('battery: on battery at 21, no banner', batteryBanner({ onBattery: true, percent: 21 }, 20, 10), 'none');
+  check('  on battery at exactly 20, warn', batteryBanner({ onBattery: true, percent: 20 }, 20, 10), 'warn');
+  check('  on battery at 11, warn', batteryBanner({ onBattery: true, percent: 11 }, 20, 10), 'warn');
+  check('  on battery at exactly 10, urgent', batteryBanner({ onBattery: true, percent: 10 }, 20, 10), 'urgent');
+  // The wrong answer: a laptop on the charger at 5% being told it is dying.
+  check('  charging at 5, no banner', batteryBanner({ onBattery: false, percent: 5 }, 20, 10), 'none');
+  check('  a missing reading is no banner, never a crash',
+    [batteryBanner(null, 20, 10), batteryBanner(undefined, 20, 10), batteryBanner({ onBattery: true, percent: NaN }, 20, 10)],
+    ['none', 'none', 'none']);
+  check('  thresholds the wrong way round still read sensibly',
+    [batteryBanner({ onBattery: true, percent: 15 }, 10, 20), batteryBanner({ onBattery: true, percent: 8 }, 10, 20)],
+    ['warn', 'urgent']);
+
+  // The self-test's advice.
+  const quiet = { peerSeenAt: null, connected: false, behind: false, lastAckAt: null };
+  check('self-test: nothing heard yet, no advice before 10 s', selfTest(quiet, T, T + 4_000).advice, null);
+  check('  never seen after 10 s blames the network, not the firewall',
+    selfTest(quiet, T, T + SELF_TEST_WAIT_MS).advice?.startsWith('This network may block'), true);
+  check('  seen but not connected blames the firewall',
+    selfTest({ ...quiet, peerSeenAt: T + 9_000 }, T, T + 10_000).advice?.includes('Windows firewall'), true);
+  const good = selfTest({ peerSeenAt: T, connected: true, behind: false, lastAckAt: T }, T - 20_000, T);
+  check('  all three ticks and no advice when it works',
+    [good.seen, good.connected, good.upToDate, good.advice], [true, true, true, null]);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) FAILED.`}`);
