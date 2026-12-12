@@ -8,6 +8,9 @@ mod replicate;
 mod sync;
 #[cfg(desktop)]
 mod print;
+// The standby phone (Phase 8): the till keeps a paired phone holding a full
+// copy of its data over local WiFi.
+mod link;
 
 #[cfg(desktop)]
 use sync::SyncState;
@@ -607,6 +610,18 @@ pub fn run() {
 
             run_migrations(&db_path);
 
+            // This device's identity and role. Local only: `device_link` is
+            // never replicated (see link.rs). The laptop defaults to the till,
+            // a fresh phone to a standby with no data.
+            {
+                let conn = Connection::open(&db_path).expect("Failed to open database");
+                if let Err(e) = link::ensure_device_link(&conn, cfg!(mobile)) {
+                    eprintln!("{e}");
+                }
+            }
+            app.manage(std::sync::Arc::new(link::LinkState::new(db_path.clone(), cfg!(mobile))));
+            link::start(app.handle().clone());
+
             #[cfg(desktop)]
             {
                 let ext_path = find_extension(&app);
@@ -648,6 +663,16 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync +
         write_export,
         export_folder,
         is_mobile,
+        link::link_get_state,
+        link::link_set_role,
+        link::link_get_status,
+        link::link_set_data_db,
+        link::link_pair_start,
+        link::link_pair_cancel,
+        link::link_pair_enter,
+        link::link_unpair,
+        link::link_reconnect,
+        link::link_set_settings,
     ]
 }
 
@@ -659,5 +684,15 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync +
         write_export,
         export_folder,
         is_mobile,
+        link::link_get_state,
+        link::link_set_role,
+        link::link_get_status,
+        link::link_set_data_db,
+        link::link_pair_start,
+        link::link_pair_cancel,
+        link::link_pair_enter,
+        link::link_unpair,
+        link::link_reconnect,
+        link::link_set_settings,
     ]
 }

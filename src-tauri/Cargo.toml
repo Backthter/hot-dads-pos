@@ -18,7 +18,13 @@ tauri-plugin-sql = { version = "2", features = ["sqlite"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["load_extension", "bundled"] }
-tokio = { version = "1", features = ["net", "io-util", "sync"] }
+# `time`, `macros` and `rt` for the standby link's timers and select loops.
+tokio = { version = "1", features = ["net", "io-util", "sync", "time", "macros", "rt"] }
+# The standby link's pairing and handshake (link.rs): HMAC-SHA256 over the
+# shared secret, and random device ids, salts and nonces.
+hmac = "0.12"
+sha2 = "0.10"
+rand = "0.8"
 
 # Cloud sync (sync.rs) is laptop-only, so its TLS stack is not even compiled
 # for the phone. Only the laptop talks to the cloud (03-INVARIANTS.md).

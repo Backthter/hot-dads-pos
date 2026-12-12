@@ -85,6 +85,8 @@ pub(crate) const SYNC_TABLES: &[SyncTable] = &[
 /// a fact and the standby clears its copy.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum EmptyTable {
+    // Cloud download's rule; the phone has no cloud download compiled in.
+    #[cfg_attr(mobile, allow(dead_code))]
     Skip,
     Clear,
 }
@@ -155,6 +157,8 @@ fn insert_verb(strategy: WriteStrategy) -> &'static str {
     }
 }
 
+// Cloud upload's statement builder; unused on the phone, which never uploads.
+#[cfg_attr(mobile, allow(dead_code))]
 pub(crate) fn row_to_insert_sql(
     table: &str,
     strategy: WriteStrategy,
