@@ -9,8 +9,10 @@ mod sync;
 #[cfg(desktop)]
 mod print;
 // The standby phone (Phase 8): the till keeps a paired phone holding a full
-// copy of its data over local WiFi.
+// copy of its data over local WiFi, and the laptop reads its own battery to
+// warn early.
 mod link;
+mod battery;
 
 #[cfg(desktop)]
 use sync::SyncState;
@@ -673,6 +675,7 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync +
         link::link_unpair,
         link::link_reconnect,
         link::link_set_settings,
+        battery::battery_status,
     ]
 }
 
@@ -694,5 +697,6 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync +
         link::link_unpair,
         link::link_reconnect,
         link::link_set_settings,
+        battery::battery_status,
     ]
 }
